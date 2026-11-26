@@ -26,12 +26,24 @@
 #include "../../mapObjectConstructors/CObjectClassesHandler.h"
 #include "../../mapObjects/army/CStackInstance.h"
 #include "../../mapObjects/CGCreature.h"
+#include "../../mapObjects/CGObjectInstance.h"
+#include "../../mapObjects/CGDwelling.h"
 #include "../../mapping/CMap.h"
 #include "../../mapping/CMapEditManager.h"
 #include "../Functions.h"
 #include "../RmgObject.h"
 
 #include <vstd/RNG.h>
+
+namespace
+{
+bool isMonolith(const CGObjectInstance & object)
+{
+	return object.ID == Obj::MONOLITH_ONE_WAY_ENTRANCE
+		|| object.ID == Obj::MONOLITH_ONE_WAY_EXIT
+		|| object.ID == Obj::MONOLITH_TWO_WAY;
+}
+}
 
 void ObjectManager::process()
 {
@@ -75,14 +87,13 @@ void ObjectManager::init()
 
 void ObjectManager::createDistancesPriorityQueue()
 {
+	RecursiveLock lock(zone.areaMutex);
 	const auto tiles = zone.areaPossible()->getTilesVector();
-
-	RecursiveLock lock(externalAccessMutex);
-	tilesByDistance.clear();
+	std::vector<std::pair<int3, float>> entries;
+	entries.reserve(tiles.size());
 	for(const auto & tile : tiles)
-	{
-		tilesByDistance.push(std::make_pair(tile, map.getNearestObjectDistance(tile)));
-	}
+		entries.emplace_back(tile, map.getNearestObjectDistance(tile));
+	tilesByDistance.reset(entries);
 }
 
 void ObjectManager::addRequiredObject(const RequiredObjectInfo & info)
@@ -105,21 +116,35 @@ void ObjectManager::addNearbyObject(const RequiredObjectInfo & info)
 
 void ObjectManager::updateDistances(const rmg::Object & obj)
 {
-	updateDistances([obj](const int3& tile) -> ui32
-	{
-		return obj.getArea().distanceSqr(tile); //optimization, only relative distance is interesting
-	});
+	updateDistancesFromTiles(obj.getArea().getTilesVector());
+}
+
+void ObjectManager::addFootprint(const rmg::Object & obj)
+{
+	const auto footprint = obj.getFootprint();
+	std::lock_guard lock(footprintMutex);
+	objectsFootprint.unite(footprint);
+	if(obj.hasMultipleEntrances())
+		multiEntranceFootprint.unite(footprint);
+}
+
+bool ObjectManager::keepsFootprintDistance(const rmg::Object & candidate, float minDistance) const
+{
+	const bool candidateHasMultipleEntrances = candidate.hasMultipleEntrances();
+	std::lock_guard lock(footprintMutex);
+	if(!candidateHasMultipleEntrances && multiEntranceFootprint.empty())
+		return true;
+
+	const auto footprint = candidate.getFootprint();
+	return footprintKeepsDistance(footprint, candidateHasMultipleEntrances ? objectsFootprint : multiEntranceFootprint, minDistance);
 }
 
 void ObjectManager::updateDistances(const int3 & pos)
 {
-	updateDistances([pos](const int3& tile) -> ui32
-	{
-		return pos.dist2dSQ(tile); //optimization, only relative distance is interesting
-	});
+	updateDistancesFromTiles({pos});
 }
 
-void ObjectManager::updateDistances(std::function<ui32(const int3 & tile)> distanceFunction)
+void ObjectManager::updateDistancesFromTiles(const std::vector<int3> & source)
 {
 	// Workaround to avoid deadlock when accessed from other zone
 	RecursiveLock lock(zone.areaMutex, std::try_to_lock);
@@ -129,15 +154,13 @@ void ObjectManager::updateDistances(std::function<ui32(const int3 & tile)> dista
 		return;
 	}
 
-	const auto tiles = zone.areaPossible()->getTilesVector();
-	//RecursiveLock lock(externalAccessMutex);
-	tilesByDistance.clear();
-
-	for (const auto & tile : tiles) //don't need to mark distance for not possible tiles
+	auto possible = zone.areaPossible();
+	for(const auto & [tile, distance] : tilesByDistance.lowerTowards(source, [&possible](const int3 & tile)
 	{
-		ui32 d = distanceFunction(tile);
-		map.setNearestObjectDistance(tile, std::min(static_cast<float>(d), map.getNearestObjectDistance(tile)));
-		tilesByDistance.push(std::make_pair(tile, map.getNearestObjectDistance(tile)));
+		return possible->contains(tile);
+	}))
+	{
+		map.setNearestObjectDistance(tile, distance);
 	}
 }
 
@@ -163,10 +186,29 @@ std::vector<CGObjectInstance*> ObjectManager::getMines() const
 	return mines;
 }
 
-int3 ObjectManager::findPlaceForObject(const rmg::Area & searchArea, rmg::Object & obj, const std::function<float(const int3)> & weightFunction, OptimizeType optimizer) const
+int3 ObjectManager::findPlaceForObject(const rmg::Area & searchArea, rmg::Object & obj, const std::function<float(const int3)> & weightFunction, OptimizeType optimizer, float stopDistance) const
 {
+	return findPlaceForObject(searchArea, AREA_NO_FILTER, obj, weightFunction, optimizer, stopDistance);
+}
+
+int3 ObjectManager::findPlaceForObject(const rmg::Area & searchArea, const TileFilter & filter, rmg::Object & obj, const std::function<float(const int3)> & weightFunction, OptimizeType optimizer, float stopDistance) const
+{
+	RecursiveLock lock(zone.areaMutex);
 	float bestWeight = 0.f;
 	int3 result(-1, -1, -1);
+
+	auto inSearchArea = [&searchArea, &filter](const int3 & tile)
+	{
+		return searchArea.contains(tile) && filter(tile);
+	};
+	auto objectFits = [&obj, &inSearchArea]() -> bool
+	{
+		const auto & area = obj.getArea().getTilesVector();
+		if(!std::all_of(area.begin(), area.end(), inSearchArea))
+			return false;
+		const auto & accessible = obj.getAccessibleArea().getTilesVector();
+		return std::any_of(accessible.begin(), accessible.end(), inSearchArea);
+	};
 
 	//Blocked area might not cover object position if it has an offset from (0,0)
 	auto outsideTheMap = [this, &obj]() -> bool
@@ -178,55 +220,45 @@ int3 ObjectManager::findPlaceForObject(const rmg::Area & searchArea, rmg::Object
 				return true;
 			}
 		}
-		return false;
+		return !obj.allEntrancesOnMap([this](const int3 & tile) { return map.isOnMap(tile); });
 	};
 	
 	if(optimizer & OptimizeType::DISTANCE)
 	{
-		// Do not add or remove tiles while we iterate on them
-		//RecursiveLock lock(externalAccessMutex);
-		auto open = tilesByDistance;
-
-		while(!open.empty())
+		tilesByDistance.forEachFarthestFirst([&inSearchArea, &objectFits, &obj, &outsideTheMap, &weightFunction, &bestWeight, &result, optimizer, stopDistance](const int3 & tile, float distance)
 		{
-			auto node = open.top();
-			open.pop();
-			int3 tile = node.first;
-			
-			if(!searchArea.contains(tile))
-				continue;
-			
+			if(distance < stopDistance)
+				return false;
+
+			if(!inSearchArea(tile))
+				return true;
+
 			obj.setPosition(tile);
+			if(obj.getVisibleTop().y < 0 || !objectFits() || outsideTheMap())
+				return true;
 
-			if (obj.getVisibleTop().y < 0)
-				continue;
-			
-			if(!searchArea.contains(obj.getArea()) || !searchArea.overlap(obj.getAccessibleArea()))
-				continue;
-
-			if (outsideTheMap())
-				continue;
-			
 			float weight = weightFunction(tile);
-			if(weight > bestWeight)
-			{
-				bestWeight = weight;
-				result = tile;
-				if(!(optimizer & OptimizeType::WEIGHT))
-					break;
-			}
-		}
+			if(weight <= bestWeight)
+				return true;
+
+			bestWeight = weight;
+			result = tile;
+			return (optimizer & OptimizeType::WEIGHT) != 0;
+		});
 	}
 	else
 	{
 		for(const auto & tile : searchArea.getTilesVector())
 		{
+			if(!filter(tile))
+				continue;
+
 			obj.setPosition(tile);
 
 			if (obj.getVisibleTop().y < 0)
 				continue;
 					
-			if(!searchArea.contains(obj.getArea()) || !searchArea.overlap(obj.getAccessibleArea()))
+			if(!objectFits())
 				continue;
 
 			if (outsideTheMap())
@@ -248,45 +280,48 @@ int3 ObjectManager::findPlaceForObject(const rmg::Area & searchArea, rmg::Object
 	return result;
 }
 
-int3 ObjectManager::findPlaceForObject(const rmg::Area & searchArea, rmg::Object & obj, si32 min_dist, OptimizeType optimizer) const
+int3 ObjectManager::findPlaceForObject(const rmg::Area & searchArea, rmg::Object & obj, si32 min_dist, OptimizeType optimizer, float stopDistance) const
 {
 	return findPlaceForObject(searchArea, obj, [this, min_dist, &obj](const int3 & tile)
 	{
-		auto ti = map.getTileInfo(tile);
-		float dist = ti.getNearestObjectDistance();
+		float dist = map.getTileInfo(tile).getNearestObjectDistance();
 		if(dist < min_dist)
 			return -1.f;
 
-		for(const auto & t : obj.getArea().getTilesVector())
-		{
-			auto localDist = map.getTileInfo(t).getNearestObjectDistance();
-			if (localDist < min_dist)
-			{
-				return -1.f;
-			}
-			else
-			{
-				vstd::amin(dist, localDist); //Evaluate object tile which will be closest to another object
-			}
-		}
-		
-		return dist;
-	}, optimizer);
+		//Evaluate object tile which will be closest to another object
+		return std::min(dist, distanceToNearestObject(obj, min_dist));
+	}, optimizer, stopDistance);
 }
 
-rmg::Path ObjectManager::placeAndConnectObject(const rmg::Area & searchArea, rmg::Object & obj, si32 min_dist, bool isGuarded, bool onlyStraight, OptimizeType optimizer) const
+float ObjectManager::distanceToNearestObject(const rmg::Object & obj, si32 minDistance) const
 {
-	return placeAndConnectObject(searchArea, obj, [this, min_dist, &obj](const int3 & tile)
+	float bestDistance = 10e9;
+	for(const auto & t : obj.getArea().getTilesVector())
 	{
-		float bestDistance = 10e9;
-		for(const auto & t : obj.getArea().getTilesVector())
-		{
-			float distance = map.getTileInfo(t).getNearestObjectDistance();
-			if(distance < min_dist)
-				return -1.f;
-			else
-				vstd::amin(bestDistance, distance);
-		}
+		float distance = map.getTileInfo(t).getNearestObjectDistance();
+		if(distance < minDistance)
+			return -1.f;
+		vstd::amin(bestDistance, distance);
+	}
+
+	if(!keepsFootprintDistance(obj, minDistance))
+		return -1.f;
+
+	return bestDistance;
+}
+
+rmg::Path ObjectManager::placeAndConnectObject(const rmg::Area & searchArea, rmg::Object & obj, si32 min_dist, bool isGuarded, bool onlyStraight, OptimizeType optimizer, float stopDistance) const
+{
+	return placeAndConnectObject(searchArea, AREA_NO_FILTER, obj, min_dist, isGuarded, onlyStraight, optimizer, stopDistance);
+}
+
+rmg::Path ObjectManager::placeAndConnectObject(const rmg::Area & searchArea, const TileFilter & filter, rmg::Object & obj, si32 min_dist, bool isGuarded, bool onlyStraight, OptimizeType optimizer, float stopDistance) const
+{
+	return placeAndConnectObject(searchArea, filter, obj, [this, min_dist, &obj](const int3 & tile)
+	{
+		float bestDistance = distanceToNearestObject(obj, min_dist);
+		if(bestDistance < 0)
+			return -1.f;
 		
 		rmg::Area perimeter;
 		rmg::Area areaToBlock;
@@ -338,23 +373,40 @@ rmg::Path ObjectManager::placeAndConnectObject(const rmg::Area & searchArea, rmg
 		}
 		
 		return bestDistance;
-	}, isGuarded, onlyStraight, optimizer);
+	}, isGuarded, onlyStraight, optimizer, stopDistance);
 }
 
-rmg::Path ObjectManager::placeAndConnectObject(const rmg::Area & searchArea, rmg::Object & obj, const std::function<float(const int3)> & weightFunction, bool isGuarded, bool onlyStraight, OptimizeType optimizer) const
+rmg::Path ObjectManager::placeAndConnectObject(const rmg::Area & searchArea, rmg::Object & obj, const std::function<float(const int3)> & weightFunction, bool isGuarded, bool onlyStraight, OptimizeType optimizer, float stopDistance) const
 {
-	int3 pos;
-	auto possibleArea = searchArea;
-	auto cachedArea = zone.areaForRoads();
+	return placeAndConnectObject(searchArea, AREA_NO_FILTER, obj, weightFunction, isGuarded, onlyStraight, optimizer, stopDistance);
+}
+
+rmg::Path ObjectManager::placeAndConnectObject(const rmg::Area & searchArea, const TileFilter & filter, rmg::Object & obj, const std::function<float(const int3)> & weightFunction, bool isGuarded, bool onlyStraight, OptimizeType optimizer, float stopDistance) const
+{
+	RecursiveLock lock(zone.areaMutex);
+	// Held under our own lock for the whole call
+	const auto & areaPossible = zone.areaPossible().get();
+	const auto & freePaths = zone.freePaths().get();
+
+	rmg::Tileset tried; //do not place again at these points
+	auto untriedInFilter = [&tried, &filter](const int3 & tile)
+	{
+		return !tried.count(tile) && filter(tile);
+	};
+
 	while(true)
 	{
-		pos = findPlaceForObject(possibleArea, obj, weightFunction, optimizer);
+		int3 pos = findPlaceForObject(searchArea, untriedInFilter, obj, weightFunction, optimizer, stopDistance);
 		if(!pos.isValid())
 		{
 			return rmg::Path::invalid();
 		}
-		possibleArea.erase(pos); //do not place again at this point
-		auto accessibleArea = obj.getAccessibleArea(isGuarded) * cachedArea;
+		tried.insert(pos);
+
+		auto accessibleArea = obj.getAccessibleArea(isGuarded).getSubarea([&areaPossible, &freePaths](const int3 & t)
+		{
+			return areaPossible.contains(t) || freePaths.contains(t);
+		});
 		//we should exclude tiles which will be covered
 		if(isGuarded)
 		{
@@ -363,18 +415,19 @@ rmg::Path ObjectManager::placeAndConnectObject(const rmg::Area & searchArea, rmg
 			accessibleArea.add(obj.instances().back()->getPosition(true));
 		}
 
-		rmg::Area subArea;
+		rmg::Path path = rmg::Path::invalid();
 		if (isGuarded)
 		{
 			const auto & guardedArea = obj.instances().back()->getAccessibleArea();
 			const auto & unguardedArea = obj.getAccessibleArea(isGuarded);
-			subArea = cachedArea.getSubarea([guardedArea, unguardedArea, obj](const int3 & t)
+			const int3 guardPosition = obj.instances().back()->getPosition(true);
+			path = zone.searchPath(accessibleArea, onlyStraight, [&guardedArea, &unguardedArea, &obj, guardPosition](const int3 & t)
 			{
 				if(unguardedArea.contains(t) && !guardedArea.contains(t))
 					return false;
 				
 				//guard position is always target
-				if(obj.instances().back()->getPosition(true) == t)
+				if(guardPosition == t)
 					return true;
 
 				return !obj.getArea().contains(t);
@@ -382,12 +435,11 @@ rmg::Path ObjectManager::placeAndConnectObject(const rmg::Area & searchArea, rmg
 		}
 		else
 		{
-			subArea = cachedArea.getSubarea([obj](const int3 & t)
+			path = zone.searchPath(accessibleArea, onlyStraight, [&obj](const int3 & t)
 			{
 				return !obj.getArea().contains(t);
 			});
 		}
-		auto path = zone.searchPath(accessibleArea, onlyStraight, subArea);
 		
 		if(path.valid())
 		{
@@ -399,10 +451,10 @@ rmg::Path ObjectManager::placeAndConnectObject(const rmg::Area & searchArea, rmg
 bool ObjectManager::createMonoliths()
 {
 	// Special case for Junction zone only
-	logGlobal->trace("Creating Monoliths");
+	logRmg->trace("Creating Monoliths");
 	for(const auto & objInfo : requiredObjects)
 	{
-		if (objInfo.obj->ID != Obj::MONOLITH_TWO_WAY)
+		if (!isMonolith(*objInfo.obj))
 		{
 			continue;
 		}
@@ -416,7 +468,7 @@ bool ObjectManager::createMonoliths()
 		
 		if(!path.valid())
 		{
-			logGlobal->error("Failed to fill zone %d due to lack of space", zone.getId());
+			logRmg->error("Failed to fill zone %d due to lack of space", zone.getId());
 			return false;
 		}
 
@@ -431,28 +483,28 @@ bool ObjectManager::createMonoliths()
 
 	vstd::erase_if(requiredObjects, [](const auto & objInfo)
 	{
-		return  objInfo.obj->ID == Obj::MONOLITH_TWO_WAY;
+		return isMonolith(*objInfo.obj);
 	});
 	return true;
 }
 
 bool ObjectManager::createRequiredObjects()
 {
-	logGlobal->trace("Creating required objects");
+	logRmg->trace("Creating required objects");
 	
 	RecursiveLock lock(externalAccessMutex); //In case someone adds more objects
 	for(const auto & objInfo : requiredObjects)
 	{
 		rmg::Object rmgObject(objInfo.obj);
 		rmgObject.setTemplate(zone.getTerrainType(), zone.getRand());
-		bool guarded = addGuard(rmgObject, objInfo.guardStrength, (objInfo.obj->ID == Obj::MONOLITH_TWO_WAY));
+		bool guarded = addGuard(rmgObject, objInfo.guardStrength, isMonolith(*objInfo.obj));
 
 		Zone::Lock lock(zone.areaMutex);
 		auto path = placeAndConnectObject(zone.areaPossible().get(), rmgObject, 3, guarded, false, OptimizeType::DISTANCE);
 		
 		if(!path.valid())
 		{
-			logGlobal->error("Failed to fill zone %d due to lack of space", zone.getId());
+			logRmg->error("Failed to fill zone %d due to lack of space", zone.getId());
 			return false;
 		}
 
@@ -490,7 +542,7 @@ bool ObjectManager::createRequiredObjects()
 
 		rmg::Object rmgObject(objInfo.obj);
 		rmgObject.setTemplate(zone.getTerrainType(), zone.getRand());
-		bool guarded = addGuard(rmgObject, objInfo.guardStrength, (objInfo.obj->ID == Obj::MONOLITH_TWO_WAY));
+		bool guarded = addGuard(rmgObject, objInfo.guardStrength, isMonolith(*objInfo.obj));
 		auto path = placeAndConnectObject(zone.areaPossible().get(), rmgObject,
 										  [this, &rmgObject](const int3 & tile)
 		{
@@ -502,7 +554,7 @@ bool ObjectManager::createRequiredObjects()
 		
 		if(!path.valid())
 		{
-			logGlobal->error("Failed to fill zone %d due to lack of space", zone.getId());
+			logRmg->error("Failed to fill zone %d due to lack of space", zone.getId());
 			return false;
 		}
 		
@@ -539,7 +591,7 @@ bool ObjectManager::createRequiredObjects()
 		{
 			for (auto* instance : rmgNearObject.instances())
 			{
-				logGlobal->error("Failed to connect nearby object %s at %s",
+				logRmg->error("Failed to connect nearby object %s at %s",
 					instance->object().getObjectNameTextID(), instance->getPosition(true).toString());
 				mapProxy->removeObject(&instance->object());
 			}
@@ -616,6 +668,8 @@ void ObjectManager::placeObject(rmg::Object & object, bool guarded, bool updateD
 		}
 	}
 
+	addFootprint(object);
+
 	if (updateDistance)
 	{
 		//Update distances in every adjacent zone (including this one) in case of wide connection
@@ -642,6 +696,8 @@ void ObjectManager::placeObject(rmg::Object & object, bool guarded, bool updateD
 				if (manager)
 				{
 					manager->updateDistances(object);
+					if (manager != this)
+						manager->addFootprint(object);
 				}
 			}
 		}
@@ -652,7 +708,7 @@ void ObjectManager::placeObject(rmg::Object & object, bool guarded, bool updateD
 	{
 		if (instance->object().isVisitable())
 		{
-			objectsVisitableArea.add(instance->getVisitablePosition());
+			objectsVisitableArea.unite(instance->getVisitableArea());
 		}
 		objects.push_back(&instance->object());
 		if(auto * rp = zone.getModificator<RoadPlacer>())
@@ -662,12 +718,12 @@ void ObjectManager::placeObject(rmg::Object & object, bool guarded, bool updateD
 				//Cannot be trespassed (Corpse)
 				continue;
 			}
-			else if(instance->object().appearance->isVisitableFromTop())
+			else if(instance->object().isVisitableFromTop())
 			{
 				//Passable objects
 				rp->areaForRoads().add(instance->getVisitablePosition());
 			}
-			else if(!instance->object().appearance->isVisitableFromTop())
+			else if(!instance->object().isVisitableFromTop())
 			{
 				// Do not route road behind visitable tile
 				auto borderAbove = instance->getBorderAbove();
@@ -692,6 +748,18 @@ void ObjectManager::placeObject(rmg::Object & object, bool guarded, bool updateD
 				if (auto * qap = zone.getModificator<QuestArtifactPlacer>())
 				{
 					qap->rememberPotentialArtifactToReplace(&instance->object(), instance->object().rmgValue);
+				}
+				break;
+			}
+			case Obj::RANDOM_DWELLING:
+			case Obj::RANDOM_DWELLING_LVL:
+			{
+				auto * dwelling = dynamic_cast<CGDwelling *>(&instance->object());
+				if (dwelling && !dwelling->randomizationInfo)
+				{
+					dwelling->randomizationInfo = CGDwellingRandomizationInfo();
+					if (zone.getTownType() != ETownType::NEUTRAL)
+						dwelling->randomizationInfo->allowedFactions.insert(zone.getTownType());
 				}
 				break;
 			}
@@ -743,14 +811,16 @@ std::shared_ptr<CGCreature> ObjectManager::chooseGuard(si32 strength, bool zoneG
 	int strength1 = static_cast<int>(std::max(0.f, (strength - value1.at(monsterStrength)) * multiplier1.at(monsterStrength)));
 	int strength2 = static_cast<int>(std::max(0.f, (strength - value2.at(monsterStrength)) * multiplier2.at(monsterStrength)));
 	
+	const si32 guardedValue = strength;
 	strength = strength1 + strength2;
 	if (strength < generator.getConfig().minGuardStrength)
 		return nullptr; //no guard at all
 	
 	CreatureID creId = CreatureID::NONE;
 	int amount = 0;
+	std::vector<GuardCandidate> candidates;
 	std::vector<CreatureID> possibleCreatures;
-	for(auto const & cre : LIBRARY->creh->objects)
+	for(auto const & cre : LIBRARY->creh->getObjects())
 	{
 		if(cre->special)
 			continue;
@@ -758,10 +828,17 @@ std::shared_ptr<CGCreature> ObjectManager::chooseGuard(si32 strength, bool zoneG
 			continue;
 		if(!vstd::contains(zone.getMonsterTypes(), cre->getFactionID()))
 			continue;
-		if((static_cast<si32>(cre->getAIValue() * (cre->ammMin + cre->ammMax) / 2) < strength) && (strength < static_cast<si32>(cre->getAIValue()) * 100)) //at least one full monster. size between average size of given stack and 100
-		{
-			possibleCreatures.push_back(cre->getId());
-		}
+
+		const GuardCandidate candidate{
+			cre->getId(),
+			cre->getAIValue(),
+			static_cast<si32>(cre->getAIValue() * (cre->ammMin + cre->ammMax) / 2),
+			static_cast<si32>(cre->getAIValue()) * 100
+		};
+		candidates.push_back(candidate);
+
+		if((candidate.minStrength < strength) && (strength < candidate.maxStrength)) //at least one full monster. size between average size of given stack and 100
+			possibleCreatures.push_back(candidate.id);
 	}
 	if(!possibleCreatures.empty())
 	{
@@ -770,16 +847,20 @@ std::shared_ptr<CGCreature> ObjectManager::chooseGuard(si32 strength, bool zoneG
 		if (amount >= 4)
 			amount = static_cast<int>(amount * zone.getRand().nextDouble(0.75, 1.25));
 	}
-	else //just pick any available creature
+	else
 	{
-		creId = CreatureID::AZURE_DRAGON; //Azure Dragon
-		amount = strength / creId.toEntity(LIBRARY)->getAIValue();
+		creId = chooseFallbackGuard(strength, candidates);
+		amount = guardStackSize(strength, creId.toEntity(LIBRARY)->getAIValue());
+		logRmg->error("Zone %d: no allowed creature fits guard strength %d (guarded value %d), falling back to %d x %s",
+			zone.getId(), strength, guardedValue, amount, creId.toEntity(LIBRARY)->getJsonKey());
 	}
 	
-	auto guardFactory = LIBRARY->objtypeh->getHandlerFor(Obj::MONSTER, creId);
+	auto & guardFactory = LIBRARY->objtypeh->getHandlerFor(Obj::MONSTER, creId);
 
-	auto guard = std::dynamic_pointer_cast<CGCreature>(guardFactory->create(map.mapInstance->cb, nullptr));
+	auto guard = std::dynamic_pointer_cast<CGCreature>(guardFactory.create(map.mapInstance->cb, nullptr));
 	guard->initialCharacter = CGCreature::Character::HOSTILE;
+	if(!zoneGuard)
+		zone.getMonsterJoining().applyTo(*guard);
 	auto hlp = std::make_unique<CStackInstance>(map.mapInstance->cb, creId, amount);
 	//will be set during initialization
 	guard->putStack(SlotID(0), std::move(hlp));

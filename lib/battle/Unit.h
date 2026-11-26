@@ -20,12 +20,10 @@
 #include "IUnitInfo.h"
 #include "BattleHexArray.h"
 
-enum class EMetaText : uint8_t;
 class MetaString;
 class JsonNode;
 class JsonSerializeFormat;
 
-class ITranslator;
 class CombatValueContext;
 
 namespace battle
@@ -83,6 +81,8 @@ public:
 	virtual int32_t creatureIconIndex() const = 0;
 
 	virtual bool ableToRetaliate() const = 0;
+	/// Whether unit can retaliate once the incoming attack removes UNTIL_BEING_ATTACKED bonuses, such as petrification
+	virtual bool ableToRetaliateAfterBeingAttacked() const = 0;
 	virtual bool alive() const = 0;
 	virtual bool isGhost() const = 0;
 	virtual bool isFrozen() const = 0;
@@ -93,6 +93,8 @@ public:
 	bool isBallista() const;
 	bool isFirstAidTent() const;
 	bool isAmmoCart() const;
+	/// Level of a spell that the unit casts through an ability of the given level, raised by Magic Plains
+	int32_t getAbilitySpellLevel(int32_t abilityLevel, const spells::Spell * spell) const;
 	virtual bool isValidTarget(bool allowDead = false) const = 0; //non-turret non-ghost stacks (can be attacked or be object of magic effect)
 
 	virtual bool isHypnotized() const = 0;
@@ -108,6 +110,9 @@ public:
 	virtual bool isShooter() const = 0;
 	bool isMeleeAttacker() const;
 	bool isSummoned() const;
+	/// Side whose player controls the unit, which differs from its own side while it is hypnotized
+	BattleSide controllingSide() const;
+	bool isCommander() const;
 	bool hasImmunity(SpellID spell) const;
 	bool hasAbsoluteImmunity(SpellID spell) const;
 
@@ -173,10 +178,10 @@ public:
 	static BattleHex occupiedHex(const BattleHex & assumedPos, bool twoHex, BattleSide side);
 
 	///MetaStrings
-	void addText(MetaString & text, EMetaText type, int32_t serial) const;
 	void addNameReplacement(MetaString & text) const;
 	void addNameReplacement(MetaString & text, TQuantity count) const;
-	std::string formatGeneralMessage(const int32_t baseTextId, const ITranslator * translator) const;
+	/// General text in its singular or plural form for the unit count, with the unit name inserted
+	MetaString formatGeneralMessage(const int32_t baseTextId) const;
 
 	int getRawSurrenderCost() const;
 

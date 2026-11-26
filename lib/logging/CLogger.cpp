@@ -94,6 +94,7 @@ DLL_LINKAGE vstd::CLoggerBase * logAi = CLogger::getLogger(CLoggerDomain("ai"));
 DLL_LINKAGE vstd::CLoggerBase * logAnim = CLogger::getLogger(CLoggerDomain("animation"));
 DLL_LINKAGE vstd::CLoggerBase * logMod = CLogger::getLogger(CLoggerDomain("mod"));
 DLL_LINKAGE vstd::CLoggerBase * logRng = CLogger::getLogger(CLoggerDomain("rng"));
+DLL_LINKAGE vstd::CLoggerBase * logRmg = CLogger::getLogger(CLoggerDomain("rmg"));
 DLL_LINKAGE vstd::CLoggerBase * logScript = CLogger::getLogger(CLoggerDomain("script"));
 
 CLogger * CLogger::getLogger(const CLoggerDomain & domain)
@@ -140,17 +141,9 @@ void CLogger::log(ELogLevel::ELogLevel level, const std::string & message) const
 
 void CLogger::log(ELogLevel::ELogLevel level, const boost::format & fmt) const
 {
+	// may throw on arguments mismatch, caller reports it together with format string
 	if (getEffectiveLevel() <= level)
-	{
-		try
-		{
-			log(level, fmt.str());
-		}
-		catch (...)
-		{
-			log(ELogLevel::ERROR, "Invalid log format!");
-		}
-	}
+		log(level, fmt.str());
 }
 
 ELogLevel::ELogLevel CLogger::getLevel() const

@@ -10,6 +10,7 @@
 #pragma once
 
 #include "../../lib/battle/BattleHexArray.h"
+#include "../../lib/battle/actions/ActionOption.h"
 #include "../../lib/Point.h"
 #include "../gui/CIntObject.h"
 #include "../widgets/ControllerPrompt.h"
@@ -50,7 +51,6 @@ class BattleFieldController : public CIntObject
 	void moveControllerUnitFocus();
 	bool hasControllerAttackDirections() const;
 	bool cycleControllerAttackDirection(int step);
-	std::array<Point, 8> attackDirectionPoints(const BattleHex & target) const;
 	bool controllerAxisMoved(EShortcut axis, double value) override;
 	bool translateControllerShortcuts(std::vector<EShortcut> & shortcuts) const override;
 	void keyPressed(EShortcut key) override;
@@ -102,10 +102,15 @@ class BattleFieldController : public CIntObject
 
 	void showHighlightedHex(Canvas & to, std::shared_ptr<IImage> highlight, const BattleHex & hex, bool darkBorder);
 
-	BattleHexArray getHighlightedHexesForActiveStack();
 	BattleHexArray getMovementRangeForHoveredStack();
-	BattleHexArray getHighlightedHexesForSpellRange();
 	BattleHexArray getHighlightedHexesForMovementTarget();
+
+	/// Mask of the directions that the approaches use
+	static std::array<bool, 8> approachDirections(const std::vector<ActionApproach> & approaches);
+	/// Cursor test point of each allowed direction around the hex, invalid for the others
+	std::array<Point, 8> directionPoints(const BattleHex & myNumber, const std::array<bool, 8> & allowedDirections) const;
+	/// Returns the allowed direction of attack on the hex nearest to the cursor, or NONE if no direction is allowed
+	BattleHex::EDir selectNearestDirection(const BattleHex & myNumber, const std::array<bool, 8> & allowedDirections) const;
 
 	// Range limit highlight helpers
 
@@ -127,7 +132,7 @@ class BattleFieldController : public CIntObject
 	std::vector<std::shared_ptr<IImage>> calculateRangeLimitHighlightImages(std::vector<std::vector<BattleHex::EDir>> hexesNeighbourDirections, std::shared_ptr<CAnimation> limitImages);
 
 	/// calculates all hexes for a range limit and what images to be shown as highlight for each of the hexes
-	void calculateRangeLimitAndHighlightImages(uint8_t distance, std::shared_ptr<CAnimation> rangeLimitImages, BattleHexArray & rangeLimitHexes, std::vector<std::shared_ptr<IImage>> & rangeLimitHexesHighlights);
+	void calculateRangeLimitAndHighlightImages(const BattleHex & sourceHex, uint8_t distance, std::shared_ptr<CAnimation> rangeLimitImages, BattleHexArray & rangeLimitHexes, std::vector<std::shared_ptr<IImage>> & rangeLimitHexesHighlights);
 
 	void showBackground(Canvas & canvas);
 	void showBackgroundImage(Canvas & canvas);
@@ -182,7 +187,8 @@ public:
 	/// returns true if stack should render its stack count image in default position - outside own hex
 	bool stackCountOutsideHex(const BattleHex & number) const;
 
-	BattleHex::EDir selectAttackDirection(const BattleHex & myNumber) const;
+	/// Returns the approach of the non-empty list with the direction nearest to the cursor
+	ActionApproach selectApproach(const BattleHex & hex, const std::vector<ActionApproach> & approaches) const;
 
 	/// starts screen shake effect (used by earthquake spell)
 	void startShakeAnimation();

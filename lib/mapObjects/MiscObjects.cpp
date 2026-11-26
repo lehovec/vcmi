@@ -76,11 +76,9 @@ bool CTeamVisited::wasVisited(const TeamID & team) const
 }
 
 //CGMine
-std::shared_ptr<MineInstanceConstructor> CGMine::getResourceHandler() const
+const MineInstanceConstructor * CGMine::getResourceHandler() const
 {
-	const auto & baseHandler = getObjectHandler();
-	const auto & ourHandler = std::dynamic_pointer_cast<MineInstanceConstructor>(baseHandler);
-	return ourHandler;
+	return dynamic_cast<const MineInstanceConstructor *>(&getObjectHandler());
 }
 
 void CGMine::onHeroVisit(IGameEventCallback & gameEvents, const CGHeroInstance * h) const
@@ -89,7 +87,7 @@ void CGMine::onHeroVisit(IGameEventCallback & gameEvents, const CGHeroInstance *
 
 	if(relations == PlayerRelations::SAME_PLAYER) //we're visiting our mine
 	{
-		gameEvents.showGarrisonDialog(id, h->id, true, MetaString());
+		gameEvents.showGarrisonDialog(id, h->id, MetaString());
 		return;
 	}
 	else if (relations == PlayerRelations::ALLIES)//ally
@@ -116,14 +114,15 @@ void CGMine::onHeroVisit(IGameEventCallback & gameEvents, const CGHeroInstance *
 
 void CGMine::initObj(IGameRandomizer & gameRandomizer)
 {
-	const auto configuredGuards = getResourceHandler()->getGuards(cb, gameRandomizer);
-	if(!configuredGuards.empty())
+	if(abandonedMineGuards.creature.hasValue())
 	{
-		for(const auto & stack : configuredGuards)
-		{
-			auto guards = std::make_unique<CStackInstance>(cb, stack.getId(), stack.getCount());
-			putStack(SlotID(stacksCount()), std::move(guards));
-		}
+		int amount = gameRandomizer.getDefault().nextInt(abandonedMineGuards.minAmount, abandonedMineGuards.maxAmount);
+		putStack(SlotID(stacksCount()), std::make_unique<CStackInstance>(cb, abandonedMineGuards.creature, amount));
+	}
+	else
+	{
+		for(const auto & stack : getResourceHandler()->getGuards(cb, gameRandomizer))
+			putStack(SlotID(stacksCount()), std::make_unique<CStackInstance>(cb, stack.getId(), stack.getCount()));
 	}
 
 	if(isAbandoned())
@@ -181,10 +180,7 @@ ResourceSet CGMine::dailyIncome() const
 
 MetaString CGMine::getObjectName() const
 {
-	if(getResourceHandler()->getResourceType() == GameResID::NONE || getObjTypeIndex() < GameConstants::RESOURCE_QUANTITY)
-		return MetaString::createFromTextID("core.minename", getObjTypeIndex());
-	else
-		return MetaString::createFromTextID(getResourceHandler()->getNameTextID());
+	return MetaString::createFromTextID(getResourceHandler()->getNameTextID());
 }
 
 MetaString CGMine::getHoverText(PlayerColor player) const
@@ -433,7 +429,7 @@ TeleportChannelID CGMonolith::findMeChannel(const std::vector<Obj> & IDs, MapObj
 	// teleportChannels only ever contains already-paired monoliths, same as before this searched
 	auto matches = [&](const ObjectInstanceID & objId) -> bool
 	{
-		const auto * obj = cb->getObj(objId);
+		const auto * obj = cb->tryGetObj(objId);
 		return obj && vstd::contains(IDs, obj->ID) && obj->subID == SubID;
 	};
 
@@ -712,7 +708,7 @@ TTeleportExitsList CGWhirlpool::getPassableExitTiles(const IGameInfoCallback & g
 					continue;
 
 				// a hero standing on the tile is the top visitable object there
-				const TerrainTile * terrainTile = gameInfo.getTile(tile, false);
+				const TerrainTile * terrainTile = gameInfo.tryGetTile(tile);
 				if(terrainTile && terrainTile->topVisitableObj() == exitID)
 					result.emplace_back(exitID, tile);
 			}
@@ -962,9 +958,8 @@ void CGSignBottle::initObj(IGameRandomizer & gameRandomizer)
 	//if no text is set than we pick random from the predefined ones
 	if(message.empty())
 	{
-		auto vector = LIBRARY->generaltexth->findStringsWithPrefix("core.randsign");
-		std::string messageIdentifier = *RandomGeneratorUtil::nextItem(vector, gameRandomizer.getDefault());
-		message.appendTextID(messageIdentifier);
+		int signIndex = gameRandomizer.getDefault().nextInt(GameConstants::RANDOM_SIGNS - 1);
+		message.appendTextID(TextIdentifier("core.randsign", signIndex).get());
 	}
 
 	if(ID == Obj::OCEAN_BOTTLE)
@@ -1021,7 +1016,12 @@ void CGGarrison::onHeroVisit(IGameEventCallback & gameEvents, const CGHeroInstan
 	if (relations == PlayerRelations::ENEMIES)
 		gameEvents.setOwner(this, h->tempOwner);
 
-	gameEvents.showGarrisonDialog(id, h->id, removableUnits, MetaString());
+	gameEvents.showGarrisonDialog(id, h->id, MetaString());
+}
+
+bool CGGarrison::isLocked() const
+{
+	return !removableUnits;
 }
 
 bool CGGarrison::passableFor(PlayerColor player) const
@@ -1265,9 +1265,7 @@ BoatId CGShipyard::getBoatType() const
 
 EPathfindingLayer CGShipyard::getBoatLayer() const
 {
-	auto handler = LIBRARY->objtypeh->getHandlerFor(Obj::BOAT, getBoatType());
-	auto boatConstructor = std::dynamic_pointer_cast<const BoatInstanceConstructor>(handler);
-	return boatConstructor->getLayer();
+	return dynamic_cast<const BoatInstanceConstructor &>(LIBRARY->objtypeh->getHandlerFor(Obj::BOAT, getBoatType())).getLayer();
 }
 
 void CGShipyard::getBoatCost(ResourceSet & cost) const
@@ -1412,11 +1410,11 @@ MetaString HillFort::getPopupText(const CGHeroInstance * hero) const
 
 std::string HillFort::getDescriptionToolTip() const
 {
-	return TextIdentifier(getObjectHandler()->getBaseTextID(), "description").get();
+	return TextIdentifier(getObjectHandler().getBaseTextID(), "description").get();
 }
 
 std::string HillFort::getUnavailableUpgradeMessage() const
 {
-	assert(getObjectHandler()->getModScope() != "core");
-	return TextIdentifier(getObjectHandler()->getBaseTextID(), "unavailableUpgradeMessage").get();
+	assert(getObjectHandler().getModScope() != "core");
+	return TextIdentifier(getObjectHandler().getBaseTextID(), "unavailableUpgradeMessage").get();
 }

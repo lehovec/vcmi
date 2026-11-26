@@ -396,6 +396,11 @@ void SetScriptVariable::visitTyped(ICPackVisitor & visitor)
 	visitor.visitSetScriptVariable(*this);
 }
 
+void DisableMapEvent::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitDisableMapEvent(*this);
+}
+
 void SetQuestHint::visitTyped(ICPackVisitor & visitor)
 {
 	visitor.visitSetQuestHint(*this);
@@ -544,6 +549,11 @@ void BattleAnimationPlayed::visitTyped(ICPackVisitor & visitor)
 void BattleUpdateGateState::visitTyped(ICPackVisitor & visitor)
 {
 	visitor.visitBattleUpdateGateState(*this);
+}
+
+void BattleTacticsEnded::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitBattleTacticsEnded(*this);
 }
 
 void AdvmapSpellCast::visitTyped(ICPackVisitor & visitor)
@@ -791,6 +801,11 @@ void LobbyRestartGame::visitTyped(ICPackVisitor & visitor)
 	visitor.visitLobbyRestartGame(*this);
 }
 
+void LobbyNextCampaignScenario::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbyNextCampaignScenario(*this);
+}
+
 void LobbyStartGame::visitTyped(ICPackVisitor & visitor)
 {
 	visitor.visitLobbyStartGame(*this);
@@ -806,9 +821,14 @@ void LobbyQuickLoadGame::visitTyped(ICPackVisitor & visitor)
 	visitor.visitLobbyQuickLoadGame(*this);
 }
 
-void LobbyChangeHost::visitTyped(ICPackVisitor & visitor)
+void LobbyRequestQuickLoadInfo::visitTyped(ICPackVisitor & visitor)
 {
-	visitor.visitLobbyChangeHost(*this);
+	visitor.visitLobbyRequestQuickLoadInfo(*this);
+}
+
+void LobbyQuickLoadInfo::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbyQuickLoadInfo(*this);
 }
 
 void LobbyQueryState::visitTyped(ICPackVisitor & visitor)
@@ -824,6 +844,31 @@ void LobbyModsCheck::visitTyped(ICPackVisitor & visitor)
 void LobbyUpdateState::visitTyped(ICPackVisitor & visitor)
 {
 	visitor.visitLobbyUpdateState(*this);
+}
+
+void LobbyUpdateMapInfo::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbyUpdateMapInfo(*this);
+}
+
+void LobbyRequestScenarioList::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbyRequestScenarioList(*this);
+}
+
+void LobbyScenarioList::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbyScenarioList(*this);
+}
+
+void LobbyRequestScenarioInfo::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbyRequestScenarioInfo(*this);
+}
+
+void LobbyScenarioInfo::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbyScenarioInfo(*this);
 }
 
 void LobbySetMap::visitTyped(ICPackVisitor & visitor)

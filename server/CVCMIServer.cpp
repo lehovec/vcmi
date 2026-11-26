@@ -13,6 +13,7 @@
 #include "CGameHandler.h"
 #include "GlobalLobbyProcessor.h"
 #include "LobbyNetPackVisitors.h"
+#include "lobby/LastScenarios.h"
 #include "processors/PlayerMessageProcessor.h"
 
 #include "../lib/CThreadHelper.h"
@@ -25,9 +26,11 @@
 #include "../lib/gameState/CGameState.h"
 #include "../lib/filesystem/Filesystem.h"
 #include "../lib/filesystem/SavegamePath.h"
+#include "../lib/json/JsonValidator.h"
 #include "../lib/mapping/CMapInfo.h"
 #include "../lib/texts/CompositeTranslator.h"
 #include "../lib/mapping/CMapHeader.h"
+#include "../lib/mapping/ScenarioListEntry.h"
 #include "../lib/modding/CModHandler.h"
 #include "../lib/modding/ModDescription.h"
 #include "../lib/modding/ModIncompatibility.h"
@@ -428,11 +431,11 @@ bool CVCMIServer::prepareToStartGame()
 	{
 		if (!info.isControlledByHuman())
 			continue;
-		const auto * ps = newGH->gameInfo().getPlayerState(color, false);
+		const auto * ps = newGH->gameInfo().tryGetPlayerState(color);
 		if (!ps || ps->checkVanquished())
 		{
 			logGlobal->error("Human player %s has no heroes and no towns! Aborting game start!", color.toString());
-			auto str = MetaString::createFromTextID("vcmi.broadcast.failedLoadGame");
+			announceMessage(MetaString::createFromTextID("vcmi.broadcast.failedLoadGame"));
 			return false;
 		}
 	}
@@ -557,22 +560,6 @@ void CVCMIServer::announceTxt(const std::string & txt, const std::string & playe
 	MetaString str;
 	str.appendRawString(txt);
 	announceTxt(str, playerName);
-}
-
-bool CVCMIServer::passHost(GameConnectionID toConnectionId)
-{
-	for(auto activeConnection : activeConnections)
-	{
-		if(isClientHost(activeConnection->connectionID))
-			continue;
-		if(activeConnection->connectionID != toConnectionId)
-			continue;
-
-		hostClientId = activeConnection->connectionID;
-		announceTxt(boost::str(boost::format("Pass host to connection %d") % static_cast<int>(toConnectionId)));
-		return true;
-	}
-	return false;
 }
 
 void CVCMIServer::clientConnected(std::shared_ptr<GameConnection> c, const std::vector<std::string> & names, const std::string & uuid, EStartMode mode)
@@ -858,7 +845,7 @@ CVCMIServer::RejoinSeats CVCMIServer::findPlayersToRejoin(const std::vector<std:
 			if(!vstd::contains(playerInfo.second.connectedPlayerIDs, playerId))
 				continue;
 
-			const auto * playerState = gh->gameInfo().getPlayerState(playerInfo.first, false);
+			const auto * playerState = gh->gameInfo().tryGetPlayerState(playerInfo.first);
 			if(playerState && playerState->status == EPlayerStatus::INGAME)
 				hasColorInGame = true;
 		}
@@ -1016,6 +1003,10 @@ void CVCMIServer::updateStartInfoOnMapChange(std::shared_ptr<CMapInfo> mapInfo, 
 		if(mi->campaign)
 			return;
 
+		// difficulty from previous map or from client settings may be forbidden on this map
+		auto difficulty = static_cast<EMapDifficulty>(si->difficulty);
+		si->difficulty = static_cast<uint8_t>(mi->mapHeader->allowedDifficulties.closest(difficulty));
+
 		for(int i = 0; i < mi->mapHeader->players.size(); i++)
 		{
 			const PlayerInfo & pinfo = mi->mapHeader->players[i];
@@ -1101,6 +1092,14 @@ void CVCMIServer::updateAndPropagateLobbyState()
 				si->mapGenOptions->setPlayerTypeForStandardPlayer(pset.color, EPlayerType::AI);
 			}
 		}
+	}
+
+	if(mi != announcedMapInfo)
+	{
+		LobbyUpdateMapInfo lumi;
+		lumi.mapInfo = mi;
+		announcePack(lumi);
+		announcedMapInfo = mi;
 	}
 
 	LobbyUpdateState lus;
@@ -1319,19 +1318,41 @@ void CVCMIServer::optionSetCastle(PlayerColor player, FactionID id)
 		s.bonus = PlayerStartingBonus::RANDOM;
 }
 
+void CVCMIServer::setCampaign(std::shared_ptr<CampaignState> campaign)
+{
+	si->mapname = campaign->getCampaign().getFilename();
+	si->mode = EStartMode::CAMPAIGN;
+	si->campState = campaign;
+	si->turnTimerInfo = TurnTimerInfo{};
+
+	bool isCurrentMapConquerable = campaign->currentScenario() && campaign->isAvailable(*campaign->currentScenario());
+
+	auto scenarios = campaign->getCampaign().allScenarios();
+	for(auto scenarioID : std::views::reverse(scenarios)) // reverse -> on multiple scenario selection set lowest id at the end
+	{
+		if(campaign->isAvailable(scenarioID))
+		{
+			if(!isCurrentMapConquerable || (isCurrentMapConquerable && scenarioID == *campaign->currentScenario()))
+			{
+				setCampaignMap(scenarioID);
+			}
+		}
+	}
+}
+
 void CVCMIServer::setCampaignMap(CampaignScenarioID mapId)
 {
 	campaignMap = mapId;
-	si->difficulty = si->campState->scenario(mapId).difficulty;
+	si->difficulty = si->campState->getCampaign().scenario(mapId).difficulty;
 	campaignBonus = -1;
-	updateStartInfoOnMapChange(si->campState->getMapInfo(mapId));
+	updateStartInfoOnMapChange(si->campState->getCampaign().getMapInfo(mapId));
 }
 
 void CVCMIServer::setCampaignBonus(int bonusId)
 {
 	campaignBonus = bonusId;
 
-	const CampaignScenario & scenario = si->campState->scenario(campaignMap);
+	const CampaignScenario & scenario = si->campState->getCampaign().scenario(campaignMap);
 	const CampaignBonus & bonus = scenario.travelOptions.bonusesToChoose.at(bonusId);
 	if(bonus.getType() == CampaignBonusType::HERO || bonus.getType() == CampaignBonusType::HEROES_FROM_PREVIOUS_SCENARIO)
 	{
@@ -1355,6 +1376,10 @@ void CVCMIServer::optionNextHero(PlayerColor player, int dir)
 	if(!s.castle.isValid() || s.hero == HeroTypeID::NONE)
 		return;
 
+	// map has predefined starting hero, or no starting hero at all
+	if(mi->mapHeader->players.at(player.getNum()).defaultHero() == HeroTypeID::NONE)
+		return;
+
 	if(s.hero == HeroTypeID::RANDOM) // first/last available
 	{
 		if (dir > 0)
@@ -1372,6 +1397,10 @@ void CVCMIServer::optionSetHero(PlayerColor player, HeroTypeID id)
 {
 	PlayerSettings & s = si->playerInfos[player];
 	if(!s.castle.isValid() || s.hero == HeroTypeID::NONE)
+		return;
+
+	// map has predefined starting hero, or no starting hero at all
+	if(mi->mapHeader->players.at(player.getNum()).defaultHero() == HeroTypeID::NONE)
 		return;
 
 	if(id == HeroTypeID::RANDOM)
@@ -1458,7 +1487,7 @@ bool CVCMIServer::canUseThisHero(PlayerColor player, HeroTypeID ID)
 	if (ID.getNum() >= LIBRARY->heroh->size())
 		return false;
 
-	if (si->playerInfos[player].castle != ID.toHeroType()->heroClass->faction)
+	if (si->playerInfos[player].castle != ID.toHeroType()->getHeroClass()->faction)
 		return false;
 
 	if (vstd::contains(getUsedHeroes(), ID))
@@ -1582,6 +1611,8 @@ bool CVCMIServer::loadSavedGame(CGameHandler & handler, const StartInfo & info)
 	try
 	{
 		handler.load(info);
+		JsonValidator validator;
+		LastScenarios::rememberSave(ScenarioListEntry::fromSave(ResourcePath(info.mapname, EResType::SAVEGAME), validator));
 	}
 	catch(const ModIncompatibility & e)
 	{

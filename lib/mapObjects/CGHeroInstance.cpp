@@ -28,6 +28,7 @@
 #include "../gameState/CGameState.h"
 #include "../gameState/UpgradeInfo.h"
 #include "../CCreatureHandler.h"
+#include "../CPlayerState.h"
 #include "../mapping/CMap.h"
 #include "../StartInfo.h"
 #include "../GameSettings.h"
@@ -38,6 +39,7 @@
 #include "../entities/hero/CHeroHandler.h"
 #include "../entities/hero/CHeroClass.h"
 #include "../entities/ResourceTypeHandler.h"
+#include "../battle/BattleInfo.h"
 #include "../battle/CBattleInfoEssentials.h"
 #include "../bonuses/BonusParameters.h"
 #include "../campaign/CampaignState.h"
@@ -173,10 +175,32 @@ bool CGHeroInstance::canLearnSkill() const
 
 bool CGHeroInstance::canLearnSkill(const SecondarySkill & which) const
 {
-	if ( !canLearnSkill())
-		return false;
+	return cb->isAllowed(which) && canLearnSkillIgnoringBans(which);
+}
 
-	if (!cb->isAllowed(which))
+bool CGHeroInstance::canLearnSkillOnLevelUp(const SecondarySkill & which) const
+{
+	// Birth of a Barbarian replaces the map's ban list with a fixed one for Yog's level-ups
+	if (isCampaignYog())
+		return !isSkillBannedOnLevelUp(which) && canLearnSkillIgnoringBans(which);
+	return canLearnSkill(which);
+}
+
+bool CGHeroInstance::isSkillBannedOnLevelUp(const SecondarySkill & which) const
+{
+	static const std::set<SecondarySkill> yogBannedSkills = {
+		SecondarySkill::WISDOM, SecondarySkill::MYSTICISM,
+		SecondarySkill::EAGLE_EYE, SecondarySkill::NECROMANCY, SecondarySkill::FIRE_MAGIC,
+		SecondarySkill::AIR_MAGIC, SecondarySkill::WATER_MAGIC, SecondarySkill::EARTH_MAGIC,
+		SecondarySkill::SCHOLAR, SecondarySkill::INTELLIGENCE, SecondarySkill::SORCERY
+	};
+
+	return isCampaignYog() && yogBannedSkills.count(which);
+}
+
+bool CGHeroInstance::canLearnSkillIgnoringBans(const SecondarySkill & which) const
+{
+	if ( !canLearnSkill())
 		return false;
 
 	if (getSecSkillLevel(which) > 0)
@@ -291,14 +315,14 @@ PlayerColor CGHeroInstance::getOwner() const
 
 const CHeroClass * CGHeroInstance::getHeroClass() const
 {
-	return getHeroType()->heroClass;
+	return getHeroType()->getHeroClass();
 }
 
 HeroClassID CGHeroInstance::getHeroClassID() const
 {
 	auto heroType = getHeroTypeID();
 	if (heroType.hasValue())
-		return getHeroType()->heroClass->getId();
+		return getHeroType()->getHeroClass()->getId();
 	else
 		return HeroClassID();
 }
@@ -373,7 +397,7 @@ void CGHeroInstance::initHero(IGameRandomizer & gameRandomizer, const HeroTypeID
 	initHero(gameRandomizer, isFake);
 }
 
-TObjectTypeHandler CGHeroInstance::getObjectHandler() const
+const AObjectTypeHandler & CGHeroInstance::getObjectHandler() const
 {
 	if (ID == Obj::HERO)
 		return LIBRARY->objtypeh->getHandlerFor(ID, getHeroClass()->getIndex());
@@ -383,9 +407,9 @@ TObjectTypeHandler CGHeroInstance::getObjectHandler() const
 
 void CGHeroInstance::updateAppearance()
 {
-	auto handler = LIBRARY->objtypeh->getHandlerFor(Obj::HERO, getHeroClass()->getIndex());
+	auto & handler = LIBRARY->objtypeh->getHandlerFor(Obj::HERO, getHeroClass()->getIndex());
 	auto terrain = cb->getTile(visitablePos())->getTerrainID();
-	auto app = handler->getOverride(terrain, this);
+	auto app = handler.getOverride(terrain, this);
 	if (app)
 		appearance = app;
 }
@@ -399,8 +423,8 @@ void CGHeroInstance::initHero(IGameRandomizer & gameRandomizer, bool isFake)
 
 	if (ID == Obj::HERO)
 	{
-		auto handler = LIBRARY->objtypeh->getHandlerFor(Obj::HERO, getHeroClass()->getIndex());
-		appearance = handler->getTemplates().front();
+		auto & handler = LIBRARY->objtypeh->getHandlerFor(Obj::HERO, getHeroClass()->getIndex());
+		appearance = handler.getTemplates().front();
 	}
 
 	if(!vstd::contains(spells, SpellID::PRESET))
@@ -488,9 +512,10 @@ void CGHeroInstance::initHero(IGameRandomizer & gameRandomizer, bool isFake)
 	// e.g. MANA_PER_KNOWLEDGE_PERCENTAGE for correct preview and initial state after recruit	for(const auto & ob : LIBRARY->modh->heroBaseBonuses)
 	// or MOVEMENT to compute initial movement before recruiting is finished
 	const JsonNode & baseBonuses = cb->getSettings().getValue(EGameSettings::BONUSES_PER_HERO);
+	InstantIdentifierResolver resolver(*LIBRARY->identifiers());
 	for(const auto & b : baseBonuses.Struct())
 	{
-		auto bonus = JsonUtils::parseBonus(b.second);
+		auto bonus = JsonUtils::parseBonus(b.second, resolver);
 		bonus->source = BonusSource::HERO_BASE_SKILL;
 		bonus->sid = BonusSourceID(id);
 		bonus->duration = BonusDuration::PERMANENT;
@@ -529,14 +554,16 @@ void CGHeroInstance::initArmy(vstd::RNG & rand, IArmyDescriptor * dst)
 	auto stacksCountChances = cb->getSettings().getVector(EGameSettings::HEROES_STARTING_STACKS_CHANCES);
 	int stacksCountInitRandomNumber = rand.nextInt(1, 100);
 
-	size_t maxStacksCount = std::min(stacksCountChances.size(), getHeroType()->initialArmy.size());
+	// campaign Yog is a wizard hero type, but his army comes from the original barbarian Yog
+	const CHero * armyTemplate = isCampaignYog() ? HeroTypeID(HeroTypeID::decode("yog")).toHeroType() : getHeroType();
+	size_t maxStacksCount = std::min(stacksCountChances.size(), armyTemplate->initialArmy.size());
 
 	for(int stackNo=0; stackNo < maxStacksCount; stackNo++)
 	{
 		if (stacksCountInitRandomNumber > stacksCountChances[stackNo])
 			continue;
 
-		auto & stack = getHeroType()->initialArmy[stackNo];
+		auto & stack = armyTemplate->initialArmy[stackNo];
 
 		int count = rand.nextInt(stack.minAmount, stack.maxAmount);
 
@@ -587,6 +614,11 @@ CGHeroInstance::~CGHeroInstance() = default;
 bool CGHeroInstance::needsLastStack() const
 {
 	return true;
+}
+
+bool CGHeroInstance::canRecruitWarMachine(const ArtifactID & warMachine) const
+{
+	return warMachine != ArtifactID::CATAPULT && !hasArt(warMachine);
 }
 
 void CGHeroInstance::onHeroVisit(IGameEventCallback & gameEvents, const CGHeroInstance * h) const
@@ -1011,10 +1043,6 @@ bool CGHeroInstance::canCastThisSpell(const spells::Spell * spell) const
 
 	if(spell->isSpecial())
 	{
-		if(inSpellBook)
-		{//hero has this spell in spellbook
-			logGlobal->error("Special spell %s in spellbook.", spell->getNameTextID());
-		}
 		return std::ranges::any_of(*getBonusesOfType(BonusType::SPELL, spell->getId()), [this](const auto & bonus){ return hasSpellbook() || castableWithoutSpellbook(*bonus); });
 	}
 	else if(!cb->isAllowed(spell->getId()))
@@ -1154,7 +1182,7 @@ CStackBasicDescriptor CGHeroInstance::calculateNecromancy (const BattleResult &b
 	{
 		for (const auto & slot : Slots())
 		{
-			if (selectedCreature.toCreature()->isMyDirectOrIndirectUpgrade(slot.second->getCreature()))
+			if (slot.second->getCreature()->isUpgradeOf(selectedCreature))
 			{
 				selectedCreature = slot.second->getCreatureID();
 				break;
@@ -1214,7 +1242,7 @@ si32 CGHeroInstance::getManaNewTurn() const
 //  */
 // void CGHeroInstance::giveArtifact (ui32 aid) //use only for fixed artifacts
 // {
-// 	CArtifact * const artifact = LIBRARY->arth->objects[aid]; //pointer to constant object
+// 	CArtifact * const artifact = (*LIBRARY->arth)[aid]; //pointer to constant object
 // 	CArtifactInstance *ai = CArtifactInstance::createNewArtifactInstance(artifact);
 // 	ai->putAt(this, ai->firstAvailableSlot(this));
 // }
@@ -1469,6 +1497,44 @@ void CGHeroInstance::restoreBonusSystem(CGameState & gs)
 		if (boat)
 			attachTo(dynamic_cast<CGBoat&>(*boat));
 	}
+
+	// battle participants are detached from special terrain until the battle ends
+	const auto * battle = gs.getBattle(getOwner());
+	if(!battle || (battle->getSide(BattleSide::ATTACKER).heroID != id && battle->getSide(BattleSide::DEFENDER).heroID != id))
+		updateSpecialTerrain(gs);
+}
+
+void CGHeroInstance::attachToBonusSystem(CGameState & gs)
+{
+	CArmedInstance::attachToBonusSystem(gs);
+	updateSpecialTerrain(gs);
+}
+
+void CGHeroInstance::detachFromBonusSystem(CGameState & gs)
+{
+	leaveSpecialTerrain(gs);
+	CArmedInstance::detachFromBonusSystem(gs);
+}
+
+void CGHeroInstance::updateSpecialTerrain(CGameState & gs)
+{
+	// prisons are heroes too, but are not affected by terrain
+	BattleField newTerrain = ID == Obj::HERO ? gs.getSpecialTerrainAt(visitablePos()) : BattleField::NONE;
+
+	if(newTerrain == specialTerrain)
+		return;
+
+	leaveSpecialTerrain(gs);
+	specialTerrain = newTerrain;
+	if(specialTerrain != BattleField::NONE)
+		attachTo(gs.getSpecialTerrainNode(specialTerrain));
+}
+
+void CGHeroInstance::leaveSpecialTerrain(CGameState & gs)
+{
+	if(specialTerrain != BattleField::NONE)
+		detachFrom(gs.getSpecialTerrainNode(specialTerrain));
+	specialTerrain = BattleField::NONE;
 }
 
 CBonusSystemNode & CGHeroInstance::whereShouldBeAttached(CGameState & gs)
@@ -1868,7 +1934,7 @@ void CGHeroInstance::serializeJsonOptions(JsonSerializeFormat & handler)
 		if(!appearance)
 		{
 			// crossoverDeserialize
-			appearance = LIBRARY->objtypeh->getHandlerFor(Obj::HERO, getHeroClassID())->getTemplates().front();
+			appearance = LIBRARY->objtypeh->getHandlerFor(Obj::HERO, getHeroClassID()).getTemplates().front();
 		}
 	}
 
@@ -1900,29 +1966,38 @@ void CGHeroInstance::serializeJsonDefinition(JsonSerializeFormat & handler)
 
 bool CGHeroInstance::isMissionCritical() const
 {
+	const PlayerState * owner = cb->tryGetPlayerState(getOwner());
+
+	// approximate value of a defeat condition, with or without this hero in the player's possession
+	auto const & makeFunctor = [&](bool withThisHero)
+	{
+		return [&, withThisHero](const EventCondition & condition)
+		{
+			if ((condition.condition == EventCondition::CONTROL || condition.condition == EventCondition::CONTROL_CURRENT) && condition.objectID != ObjectInstanceID::NONE)
+				return withThisHero || id != condition.objectID;
+
+			if (condition.condition == EventCondition::HAVE_ARTIFACT)
+			{
+				if (!owner)
+					return false;
+
+				for(const auto * hero : owner->getHeroes())
+					if((withThisHero || hero != this) && hero->hasArt(condition.objectType.as<ArtifactID>()))
+						return true;
+				return false;
+			}
+
+			return condition.condition == EventCondition::IS_HUMAN;
+		};
+	};
+
 	for(const TriggeredEvent & event : cb->getMapHeader()->triggeredEvents)
 	{
 		if (event.effect.type != EventEffect::DEFEAT)
 			continue;
 
-		auto const & testFunctor = [&](const EventCondition & condition)
-		{
-				if ((condition.condition == EventCondition::CONTROL || condition.condition == EventCondition::CONTROL_CURRENT) && condition.objectID != ObjectInstanceID::NONE)
-					return (id != condition.objectID);
-
-			if (condition.condition == EventCondition::HAVE_ARTIFACT)
-			{
-				if(hasArt(condition.objectType.as<ArtifactID>()))
-					return true;
-			}
-
-			if(condition.condition == EventCondition::IS_HUMAN)
-				return true;
-
-			return false;
-		};
-
-		if(event.trigger.test(testFunctor))
+		// a defeat that already holds does not depend on this hero
+		if(event.trigger.test(makeFunctor(false)) && !event.trigger.test(makeFunctor(true)))
 			return true;
 	}
 	return false;
@@ -1948,13 +2023,23 @@ void CGHeroInstance::fillUpgradeInfo(UpgradeInfo & info, const CStackInstance & 
 bool CGHeroInstance::isCampaignYog() const
 {
 	const StartInfo *si = cb->getStartInfo();
-	return si && si->campState &&si->campState->getYogWizardID() == getHeroTypeID();
+	return si && si->campState &&si->campState->getCampaign().getYogWizardID() == getHeroTypeID();
 }
 
 bool CGHeroInstance::isCampaignGem() const
 {
 	const StartInfo *si = cb->getStartInfo();
-	return si && si->campState &&si->campState->getGemSorceressID() == getHeroTypeID();
+	return si && si->campState &&si->campState->getCampaign().getGemSorceressID() == getHeroTypeID();
+}
+
+bool CGHeroInstance::canEquipArmageddonsBlade() const
+{
+	const StartInfo *si = cb->getStartInfo();
+	if(!si || !si->campState || !si->campState->currentScenario())
+		return true;
+
+	HeroTypeID bearer = si->campState->getCampaign().scenario(*si->campState->currentScenario()).armageddonsBladeBearer;
+	return !bearer.hasValue() || bearer == getHeroTypeID();
 }
 
 ResourceSet CGHeroInstance::dailyIncome() const
@@ -1990,18 +2075,18 @@ int CGHeroInstance::getBasePrimarySkillValue(PrimarySkill which) const
 
 ArtifactID CGHeroInstance::getReplacedWarMachine(ArtifactID artifactID) const
 {
-	ArtifactID replacedArtifact;
-	auto art = artifactID.toArtifact();
+	const auto * currentArtifact = getArt(getWarMachineSlot(artifactID));
+	return currentArtifact ? currentArtifact->getTypeId() : ArtifactID();
+}
 
-	for(auto slot : art->getPossibleSlots().at(ArtBearer::HERO))
-	{
-		const auto * currentArtifact = getArt(slot);
+ArtifactPosition CGHeroInstance::getWarMachineSlot(ArtifactID warMachine) const
+{
+	const auto & possibleSlots = warMachine.toArtifact()->getPossibleSlots().at(ArtBearer::HERO);
 
-		if(currentArtifact == nullptr)
-			return ArtifactID();
-		else
-			replacedArtifact = currentArtifact->getTypeId();
-	}
-	return replacedArtifact;
+	for(const auto & slot : possibleSlots)
+		if(getArt(slot) == nullptr)
+			return slot;
+
+	return possibleSlots.front();
 }
 

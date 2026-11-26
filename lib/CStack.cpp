@@ -95,7 +95,8 @@ si32 CStack::magicResistance() const
 
 	for(const auto * one : battle->battleAdjacentUnits(this))
 	{
-		if(one->unitOwner() == owner)
+		// a hypnotized unicorn protects units of the player controlling it
+		if(battle->battleGetOwner(one) == battle->battleGetOwner(this))
 			vstd::amax(auraBonus, one->valOfBonuses(BonusType::SPELL_RESISTANCE_AURA)); //max value
 	}
 	vstd::abetween(auraBonus, 0, 100);
@@ -105,23 +106,23 @@ si32 CStack::magicResistance() const
 	return static_cast<si32>(100 - castChance);
 }
 
-std::vector<SpellID> CStack::activeSpells() const
+std::vector<SpellWithMasteryID> CStack::activeSpells() const
 {
-	std::vector<SpellID> ret;
+	std::vector<SpellWithMasteryID> ret;
 
 	std::stringstream cachingStr;
 	cachingStr << "!type_" << vstd::to_underlying(BonusType::NONE) << "source_" << vstd::to_underlying(BonusSource::SPELL_EFFECT);
 	CSelector selector = Selector::sourceType()(BonusSource::SPELL_EFFECT)
 						 .And(CSelector([](const Bonus * b)->bool
 	{
-		return b->type != BonusType::NONE && b->sid.as<SpellID>().toSpell() && !b->sid.as<SpellID>().toSpell()->isAdventure();
+		return b->type != BonusType::NONE && b->sid.as<SpellWithMasteryID>().getSpellID().toSpell() && !b->sid.as<SpellWithMasteryID>().getSpellID().toSpell()->isAdventure();
 	}));
 
 	TConstBonusListPtr spellEffects = getBonuses(selector, cachingStr.str());
 	for(const auto & it : *spellEffects)
 	{
-		if(!vstd::contains(ret, it->sid.as<SpellID>()))  //do not duplicate spells with multiple effects
-			ret.push_back(it->sid.as<SpellID>());
+		if(!vstd::contains(ret, it->sid.as<SpellWithMasteryID>()))  //do not duplicate spells with multiple effects
+			ret.push_back(it->sid.as<SpellWithMasteryID>());
 	}
 
 	return ret;
@@ -193,11 +194,6 @@ void CStack::prepareAttacked(BattleStackAttacked & bsa, vstd::RNG & rand, const 
 std::string CStack::getName() const
 {
 	return (getCount() == 1) ? typeID.toEntity(LIBRARY)->getNameSingularTranslated() : typeID.toEntity(LIBRARY)->getNamePluralTranslated(); //War machines can't use base
-}
-
-bool CStack::canBeHealed() const
-{
-	return getFirstHPleft() < static_cast<int32_t>(getMaxHealth()) && isValidTarget() && !hasBonusOfType(BonusType::SIEGE_WEAPON);
 }
 
 bool CStack::isOnNativeTerrain() const

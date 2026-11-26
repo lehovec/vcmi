@@ -18,6 +18,7 @@
 #include "RiverHandler.h"
 #include "TerrainHandler.h"
 #include "MapLayerHandler.h"
+#include "entities/RumorTypeHandler.h"
 #include "spells/SpellSchoolHandler.h"
 #include "CSkillHandler.h"
 #include "../luascript/LuaModule.h"
@@ -31,6 +32,7 @@
 #include "mapping/MapFormatSettings.h"
 #include "modding/CModHandler.h"
 #include "modding/IdentifierStorage.h"
+#include "modding/LibraryLoadContext.h"
 #include "modding/CModVersion.h"
 #include "CStopWatch.h"
 #include "VCMIDirs.h"
@@ -49,7 +51,7 @@
 
 #include <vcmi/scripting/Service.h>
 
-GameLibrary * LIBRARY = nullptr;
+const GameLibrary * LIBRARY = nullptr;
 
 
 
@@ -138,7 +140,7 @@ const spells::SchoolService * GameLibrary::spellSchools() const
 	return spellSchoolHandler.get();
 }
 
-void GameLibrary::loadFilesystem(bool extractArchives)
+void initializeBaseFilesystem(bool extractArchives, bool useTestPreset)
 {
 	CStopWatch loadTime;
 
@@ -147,11 +149,7 @@ void GameLibrary::loadFilesystem(bool extractArchives)
 
 	CResourceHandler::load("config/filesystem.json", extractArchives);
 	logGlobal->info("\tData loading: %d ms", loadTime.getDiff());
-}
 
-void GameLibrary::loadModFilesystem(bool useTestPreset)
-{
-	CStopWatch loadTime;
 	// Test preset discovers the vcmi-test fixtures mod from test/testdata/ instead of the
 	// shipped Mods/ directory, so it is never scanned or shipped by the game itself.
 	if(useTestPreset)
@@ -159,8 +157,26 @@ void GameLibrary::loadModFilesystem(bool useTestPreset)
 		auto loader = std::make_unique<CFilesystemLoader>("MODS/", "test/testdata/", 64);
 		dynamic_cast<CFilesystemList*>(CResourceHandler::get("initial"))->addLoader(std::move(loader), false);
 	}
+
+	settings.init("config/settings.json", "vcmi:settings");
+	persistentStorage.init("config/persistentStorage.json", "");
+	keyBindingsConfig.init("config/keyBindingsConfig.json", "");
+	CGeneralTextHandler::detectInstallParameters();
+}
+
+void setGameLibrary(std::unique_ptr<GameLibrary> library)
+{
+	const GameLibrary * previous = LIBRARY;
+	CResourceHandler::setCurrent(library ? &library->modh->getFilesystem() : nullptr);
+	LIBRARY = library.release();
+	delete previous;
+}
+
+void GameLibrary::loadModFilesystem(bool useTestPreset)
+{
+	CStopWatch loadTime;
 	modh = std::make_unique<CModHandler>(useTestPreset);
-	identifiersHandler = std::make_unique<CIdentifierStorage>();
+	identifiersHandler = std::make_unique<CIdentifierStorage>(*modh);
 	logGlobal->info("\tMod handler: %d ms", loadTime.getDiff());
 
 	modh->loadModFilesystems();
@@ -168,29 +184,26 @@ void GameLibrary::loadModFilesystem(bool useTestPreset)
 }
 
 template <class Handler>
-void createHandler(std::unique_ptr<Handler> & handler)
+void createHandler(LibraryHandlerPtr<Handler> & handler)
 {
 	handler = std::make_unique<Handler>();
 }
 
-void GameLibrary::initializeFilesystem(bool extractArchives, bool useTestPreset)
+void GameLibrary::initializeFilesystem(bool useTestPreset)
 {
-	loadFilesystem(extractArchives);
-	settings.init("config/settings.json", "vcmi:settings");
-	persistentStorage.init("config/persistentStorage.json", "");
-	keyBindingsConfig.init("config/keyBindingsConfig.json", "");
 	loadModFilesystem(useTestPreset);
 
 	// Detect game data mode after filesystem is loaded
+	const bool hasDemoMap = modh->getRootFilesystem().existsResource(ResourcePath("MAPS/H3DEMO.H3M"));
 	gameDataMode = GameDataMode::SOD;
 	if(CGeneralTextHandler::isRoEData())
 	{
-		if(CResourceHandler::get()->existsResource(ResourcePath("MAPS/H3DEMO.H3M")))
+		if(hasDemoMap)
 			gameDataMode = GameDataMode::DEMO_ROE;
 		else
 			gameDataMode = GameDataMode::ROE;
 	}
-	else if(CResourceHandler::get()->existsResource(ResourcePath("MAPS/H3DEMO.H3M")))
+	else if(hasDemoMap)
 		gameDataMode = GameDataMode::DEMO_SOD;
 
 	if(gameDataMode == GameDataMode::DEMO_ROE || gameDataMode == GameDataMode::DEMO_SOD)
@@ -216,41 +229,48 @@ bool GameLibrary::isDemoData() const
 
 void GameLibrary::initializeLibrary()
 {
-	createHandler(settingsHandler);
-	modh->initializeConfig();
+	LibraryLoadContext context(*this);
+	initializeLibrary(context);
+}
 
-	createHandler(generaltexth);
-	createHandler(bth);
+void GameLibrary::initializeLibrary(LibraryLoadContext & context)
+{
+	createHandler(settingsHandler);
+	modh->initializeConfig(context);
+
+	generaltexth = std::make_unique<CGeneralTextHandler>(*modh);
+	bth = std::make_unique<CBonusTypeHandler>(context);
 	createHandler(resourceTypeHandler);
-	createHandler(roadTypeHandler);
-	createHandler(riverTypeHandler);
+	roadTypeHandler = std::make_unique<RoadTypeHandler>(context);
+	riverTypeHandler = std::make_unique<RiverTypeHandler>(context);
 	createHandler(terrainTypeHandler);
 	createHandler(heroh);
 	createHandler(heroclassesh);
 	createHandler(arth);
-	createHandler(creh);
-	createHandler(townh);
+	creh = std::make_unique<CCreatureHandler>(context);
+	townh = std::make_unique<CTownHandler>(context);
 	createHandler(biomeHandler);
 	createHandler(objtypeh);
 	createHandler(spellSchoolHandler);
 	createHandler(spellh);
 	createHandler(scriptTypeHandler);
 	createHandler(skillh);
-	createHandler(terviewh);
+	terviewh = std::make_unique<CTerrainViewPatternConfig>(context.filesystem);
 	createHandler(campaignRegions);
 	createHandler(tplh); //templates need already resolved identifiers (refactor?)
 	createHandler(battlefieldsHandler);
 	createHandler(obstacleHandler);
 	createHandler(mapLayerHandler);
+	createHandler(rumorHandler);
 
 	scriptHandler = std::make_unique<scripting::LuaModule>();
 	scriptHandler->installScripting(*scriptTypeHandler);
-	modh->load();
-	modh->afterLoad();
+	modh->load(context);
+	modh->afterLoad(context);
 
-	createHandler(mapFormat);
+	mapFormat = std::make_unique<MapFormatSettings>(*this);
 
-	creh->buildCombatValues();
+	creh->buildCombatValues(*this);
 }
 
 GameLibrary::GameLibrary() = default;

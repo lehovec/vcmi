@@ -15,6 +15,7 @@
 #include "BattleResultProcessor.h"
 
 #include "../CGameHandler.h"
+#include "../TurnTimerHandler.h"
 #include "../activities/ActivityProcessor.h"
 #include "../activities/BattleActivities.h"
 
@@ -123,7 +124,7 @@ void BattleProcessor::startBattle(const CArmedInstance *army1, const CArmedInsta
 	assert(battle);
 
 	//add battle bonuses based from player state only when attacks neutral creatures
-	const auto * attackerInfo = gameHandler->gameInfo().getPlayerState(army1->getOwner(), false);
+	const auto * attackerInfo = gameHandler->gameInfo().tryGetPlayerState(army1->getOwner());
 	if(attackerInfo && !army2->getOwner().isValidPlayer())
 	{
 		for(const auto & bonus : attackerInfo->battleBonuses)
@@ -182,7 +183,7 @@ void BattleProcessor::tryLearnEnemySpellsPreBattle(const BattleInfo * battle, Ba
 	for(const auto spellID : enemy->getSpellsInSpellbook())
 	{
 		const auto * spell = spellID.toSpell();
-		if(!spell)
+		if(!spell || !spell->isCommonHeroSpell())
 			continue;
 
 		if(spell->getLevel() <= spellLevelLimit && !learner->spellbookContainsSpell(spell->getId()) && gameHandler->getRandomGenerator().nextInt(99) < eagleEyeChance)
@@ -260,6 +261,8 @@ BattleID BattleProcessor::setupBattle(int3 tile, BattleSideArray<const CArmedIns
 	bool onlyOnePlayerHuman = isDefenderHuman != isAttackerHuman;
 	bs.info->replayAllowed = topBattleActivity == nullptr && onlyOnePlayerHuman;
 
+	// before BattleStart, since client reads battle timers when creating battle interface
+	gameHandler->turnTimerHandler->onBattleStart(bs.info->getSide(BattleSide::ATTACKER).color, bs.info->getSide(BattleSide::DEFENDER).color);
 	gameHandler->sendAndApply(bs);
 
 	return bs.battleID;
@@ -348,9 +351,15 @@ bool BattleProcessor::makePlayerBattleAction(const BattleID & battleID, PlayerCo
 	if (!battle)
 		return false;
 
+	const bool tacticsPhase = battle->battleGetTacticDist() != 0;
 	bool result = actionsProcessor->makePlayerBattleAction(*battle, player, ba);
-	if (gameHandler->gameState().getBattle(battleID) != nullptr && !resultProcessor->battleIsEnding(*battle))
-		flowProcessor->onActionMade(*battle, ba);
+	if (gameHandler->gameState().getBattle(battleID) == nullptr || resultProcessor->battleIsEnding(*battle))
+		return result;
+
+	if (tacticsPhase && battle->battleGetTacticDist() == 0)
+		flowProcessor->onTacticsEnded(*battle);
+	else
+		flowProcessor->onActionMade(*battle, ba, result);
 	return result;
 }
 
@@ -396,7 +405,7 @@ void BattleProcessor::setBattleResult(const CBattleInfoCallback & battle, EBattl
 	resultProcessor->endBattle(battle);
 
 	// No event dispatch is valid after battle removal.
-	actionsProcessor->forgetPendingDeaths(battleID);
+	actionsProcessor->forgetPendingEvents(battleID);
 }
 
 bool BattleProcessor::makeAutomaticBattleAction(const CBattleInfoCallback & battle, const BattleAction &ba)
@@ -409,7 +418,7 @@ void BattleProcessor::processBattleEventTriggers(const CBattleInfoCallback & bat
 	actionsProcessor->processBattleEventTriggers(battle, event, target, secondary);
 
 	// This entry point has no action boundary that could flush deaths later.
-	actionsProcessor->flushPendingDeaths(battle);
+	actionsProcessor->flushPendingEvents(battle);
 }
 
 void BattleProcessor::spellHasHit(const CBattleInfoCallback & battle, const spells::Spell & spell, const battle::Unit * casterUnit, const std::vector<std::shared_ptr<const battle::CUnitState>> & unitsBefore)
@@ -422,9 +431,14 @@ void BattleProcessor::noteDeaths(const CBattleInfoCallback & battle, const std::
 	actionsProcessor->noteDeaths(battle, casualties);
 }
 
-void BattleProcessor::flushPendingDeaths(const CBattleInfoCallback & battle)
+void BattleProcessor::noteSpawns(const CBattleInfoCallback & battle, const BattleUnitsChanged & changes)
 {
-	actionsProcessor->flushPendingDeaths(battle);
+	actionsProcessor->noteSpawns(battle, changes);
+}
+
+void BattleProcessor::flushPendingEvents(const CBattleInfoCallback & battle)
+{
+	actionsProcessor->flushPendingEvents(battle);
 }
 
 void BattleProcessor::endBattleConfirm(const BattleID & battleID)

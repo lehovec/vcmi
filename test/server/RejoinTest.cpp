@@ -341,7 +341,7 @@ TEST_F(RejoinTest, battleInProgressIsRestoredFromTheDayStartAndThePacksSince)
 
 	auto restored = std::make_shared<CGameState>();
 	restored->preInit(gameServices());
-	restored->loadFromMemory(rejoin.gamestate, rejoin.version);
+	restored->loadFromMemory(rejoin.gamestate, nullptr, rejoin.version);
 	for(const auto & data : rejoin.packsSinceGamestate)
 	{
 		auto pack = ReplayPackSerializer::read(data, restored.get(), rejoin.version);
@@ -360,7 +360,7 @@ TEST_F(RejoinTest, battleInProgressIsRestoredFromTheDayStartAndThePacksSince)
 		ASSERT_NE(restoredUnit, nullptr);
 		EXPECT_EQ(restoredUnit->getPosition(), unit->getPosition());
 		EXPECT_EQ(restoredUnit->getCount(), unit->getCount());
-		EXPECT_EQ(restoredUnit->defending, unit->defending);
+		EXPECT_EQ(restoredUnit->defended(), unit->defended());
 	}
 }
 

@@ -479,7 +479,7 @@ bool AINodeStorage::increaseHeroChainTurnLimit()
 
 	for(auto layer : phisycalLayers)
 	{
-		foreach_tile_pos(*aiNk->cc, [&](const int3 & pos)
+		foreach_visible_tile_pos(*aiNk->cc, [&](const int3 & pos)
 		{
 			iterateValidNodesUntil(pos, layer, [&](AIPathNode & node)
 				{
@@ -504,7 +504,7 @@ bool AINodeStorage::calculateHeroChainFinal()
 
 	for(auto layer : phisycalLayers)
 	{
-		foreach_tile_pos(*aiNk->cc, [&](const int3 & pos)
+		foreach_visible_tile_pos(*aiNk->cc, [&](const int3 & pos)
 		{
 			iterateValidNodes(pos, layer, [&](AIPathNode & node)
 				{
@@ -1471,7 +1471,7 @@ void AINodeStorage::calculateTownPortal(
 	const std::vector<CGPathNode *> & initialNodes,
 	TVector & output)
 {
-	auto towns = aiNk->cc->getTownsInfo(false);
+	auto towns = aiNk->cc->getVisibleTowns();
 
 	vstd::erase_if(towns, [&](const CGTownInstance * t) -> bool
 		{
@@ -1483,7 +1483,7 @@ void AINodeStorage::calculateTownPortal(
 		return; // no towns no need to run loop further
 	}
 
-	for (const auto & spell : LIBRARY->spellh->objects)
+	for (const CSpell * spell : LIBRARY->spellh->getObjects())
 	{
 		if (!spell || !spell->isAdventure())
 			continue;

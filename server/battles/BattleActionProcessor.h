@@ -15,6 +15,7 @@
 struct BattleLogMessage;
 struct BattleAttack;
 struct BattleStackAttacked;
+struct BattleUnitsChanged;
 class BattleAction;
 class CBattleInfoCallback;
 class BattleHex;
@@ -35,11 +36,15 @@ class ICombatEventScript;
 namespace spells
 {
 class Spell;
+class Problem;
 }
 
 /// Processes incoming battle action requests and applies requested action(s)
 class BattleActionProcessor : boost::noncopyable
 {
+	/// IBattleActionEnvironment for actions applied to one battle
+	class ActionEnvironment;
+
 	struct MovementResult
 	{
 		/// Number of traversed hexes; undefined for flying units
@@ -88,6 +93,16 @@ class BattleActionProcessor : boost::noncopyable
 	/// Queued UNIT_DEATH events, dispatched after the current action to prevent nested handlers
 	std::vector<PendingDeath> pendingDeaths;
 
+	/// Unit added mid-battle that has yet to receive BATTLE_SETUP. `battle` disambiguates unit IDs
+	struct PendingSpawn
+	{
+		BattleID battle;
+		uint32_t unit;
+	};
+
+	/// Queued BATTLE_SETUP events of spawned units, dispatched together with queued deaths
+	std::vector<PendingSpawn> pendingSpawns;
+
 	/// Collects handlers before dispatch so priority ordering applies across units
 	void collectEventTriggers(const CBattleInfoCallback & battle, std::vector<PendingTrigger> & pending, CombatEventType event, const battle::Unit * self, const battle::Unit * other);
 
@@ -116,6 +131,8 @@ class BattleActionProcessor : boost::noncopyable
 	};
 
 	MovementResult moveStack(const CBattleInfoCallback & battle, int stack, BattleHex dest);
+	/// Shots of a ranged attack at the hex, with first strike, ranged retaliation and extra shots
+	void makeRangedAttack(const CBattleInfoCallback & battle, const CStack * stack, const BattleHex & destination);
 	void makeAttack(const CBattleInfoCallback & battle, const CStack * attacker, const CStack * defender, const AttackDescriptor & attack);
 
 	/// Runs one melee attack to completion: first strike, every attacker hit, the retaliation,
@@ -142,24 +159,10 @@ class BattleActionProcessor : boost::noncopyable
 	void addGenericKilledLog(BattleLogMessage & blm, const CStack * defender, int32_t killed, bool multiple) const;
 	void addGenericDamageLog(BattleLogMessage& blm, const std::shared_ptr<battle::CUnitState> &attackerState, int64_t damageDealt) const;
 
-	bool canStackAct(const CBattleInfoCallback & battle, const CStack * stack);
+	/// Reports every text of the problem, or `fallback` if it has none
+	void complain(const spells::Problem & problem, const std::string & fallback);
 
-	bool doEmptyAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doEndTacticsAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doRetreatAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doSurrenderAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doHeroSpellAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doWalkAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doWaitAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doDefendAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doAttackAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doWalkAndSpellcastAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doShootAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doCatapultAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doUnitSpellAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-	bool doHealAction(const CBattleInfoCallback & battle, const BattleAction & ba);
-
-	bool dispatchBattleAction(const CBattleInfoCallback & battle, const BattleAction & ba);
+	/// Applies a valid action, or a turn skip of the unit of an invalid unit action. Returns false for an invalid action
 	bool makeBattleActionImpl(const CBattleInfoCallback & battle, const BattleAction & ba);
 	void removeBonuses(const CBattleInfoCallback & battle, const battle::Unit * stack, const BonusList & bonuses);
 
@@ -174,11 +177,14 @@ public:
 	/// Queues UNIT_DEATH events from casualties, including clones
 	void noteDeaths(const CBattleInfoCallback & battle, const std::vector<BattleStackAttacked> & casualties);
 
-	/// Dispatches queued UNIT_DEATH events in batches until handlers cause no new deaths
-	void flushPendingDeaths(const CBattleInfoCallback & battle);
+	/// Queues BATTLE_SETUP for units added by the given change, such as summons and clones
+	void noteSpawns(const CBattleInfoCallback & battle, const BattleUnitsChanged & changes);
 
-	/// Discards queued deaths when a battle ends
-	void forgetPendingDeaths(const BattleID & battleID);
+	/// Dispatches queued BATTLE_SETUP and UNIT_DEATH events in batches until handlers queue no new ones
+	void flushPendingEvents(const CBattleInfoCallback & battle);
+
+	/// Discards queued events when a battle ends
+	void forgetPendingEvents(const BattleID & battleID);
 
 	bool makeAutomaticBattleAction(const CBattleInfoCallback & battle, const BattleAction & ba);
 	bool makePlayerBattleAction(const CBattleInfoCallback & battle, PlayerColor player, const BattleAction & ba);

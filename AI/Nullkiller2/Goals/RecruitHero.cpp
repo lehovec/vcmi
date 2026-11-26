@@ -45,6 +45,11 @@ void RecruitHero::accept(AIGateway * aiGw)
 	}
 
 	auto heroToHire = heroToBuy;
+
+	// hero may have been hired by another task planned in the same pass
+	if(heroToHire && !vstd::contains(heroes, heroToHire))
+		throw cannotFulfillGoalException("Hero " + heroToHire->getNameTextID() + " is no longer available in " + t->nodeName());
+
 	if(!heroToHire)
 	{
 		for(auto hero : heroes)
@@ -56,6 +61,10 @@ void RecruitHero::accept(AIGateway * aiGw)
 
 	if(!heroToHire)
 		throw cannotFulfillGoalException("No hero to hire!");
+
+	// gold may have been spent by another task planned in the same pass
+	if(aiGw->cc->getResourceAmount(EGameResID::GOLD) < GameConstants::HERO_GOLD_COST)
+		throw cannotFulfillGoalException("Not enough gold to recruit hero in " + t->nodeName());
 
 	if(t->getVisitingHero())
 	{

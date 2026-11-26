@@ -80,6 +80,26 @@ TEST(TinyH3MBuilderTest, TwoLevelMapHasTwoLayers)
 	EXPECT_EQ(header->mapLayers.size(), 2u);
 }
 
+TEST(TinyH3MBuilderTest, HotaAllowedDifficulties)
+{
+	// normal and expert only
+	auto bytes = TinyH3M::TinyH3MBuilder(EMapFormat::HOTA)
+		.hotaVersion(5)
+		.size(36, /*twoLevel*/ false)
+		.allowedDifficulties(0b01010)
+		.buildAndDump("HotaAllowedDifficulties");
+
+	auto header = loadHeader(std::move(bytes));
+	ASSERT_NE(header, nullptr);
+	const auto & allowed = header->allowedDifficulties;
+	EXPECT_FALSE(allowed.contains(EMapDifficulty::EASY));
+	EXPECT_TRUE(allowed.contains(EMapDifficulty::NORMAL));
+	EXPECT_EQ(allowed.closest(EMapDifficulty::EASY), EMapDifficulty::NORMAL);
+	EXPECT_EQ(allowed.closest(EMapDifficulty::HARD), EMapDifficulty::EXPERT);
+	EXPECT_EQ(allowed.closest(EMapDifficulty::IMPOSSIBLE), EMapDifficulty::EXPERT);
+	EXPECT_EQ(allowed.closest(EMapDifficulty::EXPERT), EMapDifficulty::EXPERT);
+}
+
 TEST(TinyH3MBuilderTest, EmptyROEFullLoad)
 {
 	auto bytes = TinyH3M::TinyH3MBuilder(EMapFormat::ROE)
@@ -315,8 +335,7 @@ TEST_F(HotaHeroLevelTest, CampaignCrossoverKeepsLevelAndExperienceLock)
 	auto * hero = startWithHero([](auto & builder) { builder.heroHotaLevel(10).heroHotaCannotGainXP(true); });
 	ASSERT_NE(hero, nullptr);
 
-	CampaignState campaign;
-	auto carried = campaign.crossoverDeserialize(campaign.crossoverSerialize(hero), map());
+	auto carried = CampaignState::crossoverDeserialize(CampaignState::crossoverSerialize(hero), map());
 	GameRandomizer randomizer(*gameState());
 	carried->initHero(randomizer);
 
@@ -426,4 +445,38 @@ TEST(TinyH3MBuilderTest, KillCreatureQuest)
 	// Loader resolves the uint32 wire id to an ObjectInstanceID in afterRead;
 	// the resolved target lives in quest.mission.destroyedObjects once mapping completes.
 	EXPECT_FALSE(guard->getQuest().mission.destroyedObjects.empty());
+}
+
+class HotaAbandonedMineTest : public TinyMapGameTest
+{
+protected:
+	const CGMine * startWithMine(CreatureID guard, int32_t minAmount, int32_t maxAmount)
+	{
+		TinyH3M::TinyH3MBuilder builder(EMapFormat::HOTA);
+		builder.hotaVersion(5)
+			.size(36, /*twoLevel*/ false)
+			.playerActive(PlayerColor(0))
+			.abandonedMine({10, 10, 0}, guard, minAmount, maxAmount);
+		startWithMap(std::move(builder));
+		auto mines = findAll<CGMine>();
+		return mines.size() == 1 ? mines.front() : nullptr;
+	}
+};
+
+TEST_F(HotaAbandonedMineTest, CustomGuardsReplaceDefaultOnes)
+{
+	const auto * mine = startWithMine(CreatureID(CreatureID::IMP), 20, 30);
+	ASSERT_NE(mine, nullptr);
+	ASSERT_EQ(mine->stacksCount(), 1);
+	EXPECT_EQ(mine->getCreature(SlotID(0))->getId(), CreatureID(CreatureID::IMP));
+	EXPECT_GE(mine->getStackCount(SlotID(0)), 20);
+	EXPECT_LE(mine->getStackCount(SlotID(0)), 30);
+}
+
+TEST_F(HotaAbandonedMineTest, DefaultGuardsWithoutCustomOnes)
+{
+	const auto * mine = startWithMine(CreatureID::NONE, 0, 0);
+	ASSERT_NE(mine, nullptr);
+	ASSERT_GT(mine->stacksCount(), 0);
+	EXPECT_EQ(mine->getCreature(SlotID(0))->getId(), CreatureID(CreatureID::TROGLODYTES));
 }

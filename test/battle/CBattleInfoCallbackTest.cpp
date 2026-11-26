@@ -10,6 +10,7 @@
 #include "StdInc.h"
 
 #include "../../lib/battle/CBattleInfoCallback.h"
+#include "../../lib/battle/CObstacleInstance.h"
 #include "../../lib/battle/CUnitState.h"
 
 #include <vstd/RNG.h>
@@ -370,11 +371,11 @@ TEST_F(AttackableHexesTest, LongWeaponCanAttackWithOneEmptyHexGap)
 	BattleHexArray availableHexes;
 	availableHexes.insert(attacker.getPosition());
 
-	EXPECT_EQ(subject.fromWhichHexAttack(&attacker, defender.getPosition(), BattleHex::LEFT), attacker.getPosition());
+	EXPECT_EQ(subject.findAttackPosition(availableHexes, &attacker, defender.getPosition(), BattleHex::LEFT, true), attacker.getPosition());
 	EXPECT_TRUE(subject.battleCanAttackHex(availableHexes, &attacker, defender.getPosition(), BattleHex::LEFT));
 }
 
-TEST_F(AttackableHexesTest, LongWeaponCanBeDisabledForManualAttack)
+TEST_F(AttackableHexesTest, AdjacentAttackPositionIgnoresLongWeapon)
 {
 	UnitFake & attacker = addLongWeaponUnit(60, BattleSide::ATTACKER);
 	UnitFake & defender = addRegularMelee(attacker.getPosition().cloneInDirection(BattleHex::RIGHT).cloneInDirection(BattleHex::RIGHT), BattleSide::DEFENDER);
@@ -383,7 +384,7 @@ TEST_F(AttackableHexesTest, LongWeaponCanBeDisabledForManualAttack)
 	redirectUnitsToFake();
 
 	const BattleHex adjacentAttackHex = defender.getPosition().cloneInDirection(BattleHex::LEFT);
-	EXPECT_EQ(subject.fromWhichHexAttack(&attacker, defender.getPosition(), BattleHex::LEFT, false), adjacentAttackHex);
+	EXPECT_EQ(subject.fromWhichHexAttack(&attacker, defender.getPosition(), BattleHex::LEFT), adjacentAttackHex);
 }
 
 TEST_F(AttackableHexesTest, LongWeaponRequiresEmptyMiddleHex)
@@ -422,6 +423,33 @@ TEST_F(AttackableHexesTest, LongWeaponCanAttackOverCorpseInMiddleHex)
 	EXPECT_TRUE(subject.battleCanAttackHex(availableHexes, &attacker, defender.getPosition(), BattleHex::LEFT));
 }
 
+TEST_F(AttackableHexesTest, DoubleWideCanStepOffStoppingObstacleAndAttack)
+{
+	UnitFake & attacker = addRegularMelee(60, BattleSide::ATTACKER);
+	attacker.makeDoubleWide();
+	const BattleHex fromHex = attacker.getPosition().cloneInDirection(BattleHex::RIGHT);
+	UnitFake & defender = addRegularMelee(fromHex.cloneInDirection(BattleHex::RIGHT), BattleSide::DEFENDER);
+
+	auto trap = std::make_shared<SpellCreatedObstacle>();
+	trap->obstacleType = CObstacleInstance::SPELL_CREATED;
+	trap->trap = true;
+	trap->customSize.insert(attacker.getPosition());
+
+	startBattle();
+	redirectUnitsToFake();
+	ON_CALL(battleMock, getAllObstacles()).WillByDefault(Return(IBattleInfo::ObstacleCList{trap}));
+
+	BattleHexArray availableHexes;
+	availableHexes.insert(fromHex);
+
+	// rear hex ends on the obstacle the unit already stands on, which does not stop it
+	EXPECT_TRUE(subject.battleCanAttackHex(availableHexes, &attacker, defender.getPosition(), BattleHex::LEFT));
+
+	trap->customSize.clear();
+	trap->customSize.insert(fromHex);
+	EXPECT_FALSE(subject.battleCanAttackHex(availableHexes, &attacker, defender.getPosition(), BattleHex::LEFT));
+}
+
 TEST_F(AttackableHexesTest, LongWeaponDoubleWideCanAttackWithOneEmptyHexGap)
 {
 	UnitFake & attacker = addLongWeaponDoubleWide(60, BattleSide::ATTACKER);
@@ -434,7 +462,7 @@ TEST_F(AttackableHexesTest, LongWeaponDoubleWideCanAttackWithOneEmptyHexGap)
 	BattleHexArray availableHexes;
 	availableHexes.insert(attacker.getPosition());
 
-	EXPECT_EQ(subject.fromWhichHexAttack(&attacker, defender.getPosition(), BattleHex::LEFT), attacker.getPosition());
+	EXPECT_EQ(subject.findAttackPosition(availableHexes, &attacker, defender.getPosition(), BattleHex::LEFT, true), attacker.getPosition());
 	EXPECT_TRUE(subject.battleCanAttackHex(availableHexes, &attacker, defender.getPosition(), BattleHex::LEFT));
 }
 
@@ -448,7 +476,12 @@ TEST_F(AttackableHexesTest, LongWeaponDoubleWideFallsBackToAdjacentReachableHexW
 	ON_CALL(battleMock, getAllObstacles()).WillByDefault(Return(IBattleInfo::ObstacleCList()));
 
 	const BattleHex expectedAttackHex = defender.getPosition().cloneInDirection(BattleHex::LEFT);
-	EXPECT_EQ(subject.fromWhichHexAttack(&attacker, defender.getPosition(), BattleHex::LEFT), expectedAttackHex);
+	BattleHexArray availableHexes;
+	availableHexes.insert(expectedAttackHex);
+
+	EXPECT_EQ(subject.findAttackPosition(availableHexes, &attacker, defender.getPosition(), BattleHex::LEFT, true), BattleHex::INVALID);
+	EXPECT_EQ(subject.findAttackPosition(availableHexes, &attacker, defender.getPosition(), BattleHex::LEFT, false), expectedAttackHex);
+	EXPECT_TRUE(subject.battleCanAttackHex(availableHexes, &attacker, defender.getPosition(), BattleHex::LEFT));
 }
 
 TEST_F(AttackableHexesTest, LongWeaponSingleWideInvalidDirectionReturnsInvalidHex)

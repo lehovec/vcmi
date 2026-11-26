@@ -44,6 +44,7 @@
 #include "../../lib/CStack.h"
 #include "../../lib/GameLibrary.h"
 #include "../../lib/StartInfo.h"
+#include "../../lib/battle/BattleAction.h"
 #include "../../lib/battle/BattleInfo.h"
 #include "../../lib/bonuses/BonusEnum.h"
 #include "../../lib/battle/CPlayerBattleCallback.h"
@@ -206,7 +207,8 @@ void BattleWindow::createQuickSpellWindow()
 	quickSpellWindow = std::make_shared<QuickSpellPanel>(owner);
 	quickSpellWindow->moveTo(Point(pos.x - 52, pos.y));
 
-	unitActionWindow = std::make_shared<UnitActionPanel>(owner);
+	if(!unitActionWindow)
+		unitActionWindow = std::make_shared<UnitActionPanel>(owner);
 	unitActionWindow->moveTo(Point(pos.x + pos.w, pos.y));
 
 	if(settings["battle"]["enableQuickSpellPanel"].Bool())
@@ -248,9 +250,6 @@ void BattleWindow::showStickyQuickSpellWindow()
 
 	quickSpellWindow->setEnabled(quickSpellWindowVisible);
 	unitActionWindow->setEnabled(unitActionWindowVisible);
-
-	if(owner.actionsController && unitActionWindowVisible) // needed after resize of window
-		owner.actionsController->activateStack();
 
 	createTimerInfoWindows();
 	setPositionInfoWindow();
@@ -541,6 +540,8 @@ void BattleWindow::activate()
 	ENGINE->setStatusbar(console);
 	CIntObject::activate();
 	GAME->interface()->cingconsole->activate();
+	if(owner.stacksController)
+		owner.stacksController->setAnimationsPaused(false);
 }
 
 void BattleWindow::deactivate()
@@ -548,6 +549,8 @@ void BattleWindow::deactivate()
 	ENGINE->setStatusbar(nullptr);
 	CIntObject::deactivate();
 	GAME->interface()->cingconsole->deactivate();
+	if(owner.stacksController)
+		owner.stacksController->setAnimationsPaused(true);
 }
 
 bool BattleWindow::captureThisKey(EShortcut key)
@@ -708,7 +711,7 @@ void BattleWindow::bFleef()
 
 void BattleWindow::reallyFlee()
 {
-	owner.giveCommand(EActionType::RETREAT);
+	owner.sendCommand(BattleAction::makeRetreat(owner.getBattle()->battleGetMySide()));
 	ENGINE->cursor().set(Cursor::Map::POINTER);
 }
 
@@ -775,12 +778,12 @@ void BattleWindow::reallySurrender(bool allowMarketplaceOffer, bool marketplaceS
 	}
 	else
 	{
-		owner.giveCommand(EActionType::SURRENDER);
+		owner.sendCommand(BattleAction::makeSurrender(owner.getBattle()->battleGetMySide()));
 		ENGINE->cursor().set(Cursor::Map::POINTER);
 	}
 }
 
-void BattleWindow::setPossibleActions(const std::vector<PossiblePlayerBattleAction> & actions)
+void BattleWindow::setPossibleActions(const BattleActionEntries & actions)
 {
 	unitActionWindow->setPossibleActions(actions);
 }
@@ -874,8 +877,9 @@ void BattleWindow::bWaitf()
 	if (owner.actionsController->heroSpellcastingModeActive())
 		return;
 
-	if (owner.stacksController->getActiveStack() != nullptr)
-		owner.giveCommand(EActionType::WAIT);
+	const CStack * stack = owner.stacksController->getActiveStack();
+	if (stack != nullptr)
+		owner.sendCommand(BattleAction::makeWait(stack), stack);
 }
 
 void BattleWindow::bDefencef()
@@ -883,8 +887,9 @@ void BattleWindow::bDefencef()
 	if (owner.actionsController->heroSpellcastingModeActive())
 		return;
 
-	if (owner.stacksController->getActiveStack() != nullptr)
-		owner.giveCommand(EActionType::DEFEND);
+	const CStack * stack = owner.stacksController->getActiveStack();
+	if (stack != nullptr)
+		owner.sendCommand(BattleAction::makeDefend(stack), stack);
 }
 
 void BattleWindow::bConsoleUpf()
@@ -926,7 +931,7 @@ void BattleWindow::blockUI(bool on)
 		canCastSpells = spellcastingProblem == ESpellCastProblem::OK || spellcastingProblem == ESpellCastProblem::MAGIC_IS_BLOCKED;
 	}
 
-	bool canWait = owner.stacksController->getActiveStack() ? !owner.stacksController->getActiveStack()->waitedThisTurn : false;
+	bool canWait = owner.stacksController->getActiveStack() ? !owner.stacksController->getActiveStack()->waitedThisRound() : false;
 	bool tacticsMode = owner.isInTacticsMode();
 
 	setShortcutBlocked(EShortcut::GLOBAL_OPTIONS, on);

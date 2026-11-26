@@ -35,7 +35,6 @@
 #include "gui/CursorHandler.h"
 #include "gui/WindowHandler.h"
 
-#include "lobby/SelectionTab.h"
 
 #include "mainmenu/CMainMenu.h"
 #include "mainmenu/CHighScoreScreen.h"
@@ -90,6 +89,7 @@
 #include "../lib/VCMIDirs.h"
 
 #include "../lib/battle/CPlayerBattleCallback.h"
+#include "../lib/battle/BattleStateInfoForRetreat.h"
 
 #include "../lib/bonuses/Limiters.h"
 #include "../lib/bonuses/Propagators.h"
@@ -150,7 +150,6 @@ CPlayerInterface::CPlayerInterface(PlayerColor Player):
 	isAutoFightOn = false;
 	isAutoFightEndBattle = false;
 	ignoreEvents = false;
-	hasQuickSave = false;
 }
 
 CPlayerInterface::~CPlayerInterface()
@@ -166,10 +165,11 @@ void CPlayerInterface::initGameInterface(std::shared_ptr<Environment> ENV, std::
 {
 	cb = CB;
 	env = ENV;
-	hasQuickSave = checkQuickLoadingGame();
 
 	pathfinderCache = std::make_unique<PathfinderCache>(cb.get(), PathfinderOptions(*cb));
 	ENGINE->music().loadTerrainMusicThemes();
+	// in hotseat, adventure map of previous player still exists and must not receive selection of this player
+	adventureInt.reset();
 	initializeHeroTownList();
 
 	adventureInt.reset(new AdventureMapInterface());
@@ -266,7 +266,6 @@ void CPlayerInterface::performAutosave()
 		const auto calendar = cb->getCalendar();
 		const auto autosaveCountLimit = static_cast<int>(settings["general"]["autosaveCountLimit"].Integer());
 		const auto autosavePath = SavegamePath::getAutosavePath(*cb->getStartInfo(), *cb->getMapHeader(), calendar);
-		SelectionTab::rememberSave(autosavePath);
 		cb->saveAutosave(autosavePath, autosaveCountLimit);
 	}
 }
@@ -337,7 +336,7 @@ void CPlayerInterface::acceptTurn(QuestionID questionID, bool hotseatWait)
 	// warn player if he has no town
 	if (cb->howManyTowns() == 0)
 	{
-		auto playerColor = *cb->getPlayerID();
+		auto playerColor = cb->getPlayerID().value();
 
 		std::vector<Component> components;
 		components.emplace_back(ComponentType::FLAG, playerColor);
@@ -409,10 +408,7 @@ void CPlayerInterface::townRemoved(const CGTownInstance* town)
 
 	// close town screen if it shows the town being removed, otherwise objectRemovedAfter dereferences a dangling pointer
 	if(castleInt && castleInt->town == town)
-	{
 		castleInt->close();
-		castleInt = nullptr;
-	}
 
 	if(town->tempOwner == playerID)
 	{
@@ -445,7 +441,6 @@ void CPlayerInterface::openTownWindow(const CGTownInstance * town)
 {
 	if(castleInt)
 		castleInt->close();
-	castleInt = nullptr;
 
 	auto newCastleInt = std::make_shared<CCastleInterface>(town);
 
@@ -658,7 +653,8 @@ void CPlayerInterface::battleStart(const BattleID & battleID, const CCreatureSet
 	bool useQuickCombat = settings["adventure"]["quickCombat"].Bool() || GAME->map().getMap()->battleOnly;
 	bool forceQuickCombat = settings["adventure"]["forceQuickCombat"].Bool();
 
-	if ((replayAllowed && useQuickCombat) || forceQuickCombat)
+	// a replayed battle is shown as recorded, so there is nothing for quick combat to fight
+	if (!GAME->server().isReplayActive() && ((replayAllowed && useQuickCombat) || forceQuickCombat))
 	{
 		prepareAutoFightingAI(battleID, army1, army2, tile, hero1, hero2, side);
 	}
@@ -736,6 +732,14 @@ void CPlayerInterface::battleCatapultAttacked(const BattleID & battleID, const C
 	BATTLE_EVENT_POSSIBLE_RETURN;
 
 	battleInt->stackIsCatapulting(ca);
+}
+
+void CPlayerInterface::battleTacticsEnded(const BattleID & battleID)
+{
+	EVENT_HANDLER_CALLED_BY_CLIENT;
+	BATTLE_EVENT_POSSIBLE_RETURN;
+
+	battleInt->windowObject->tacticPhaseEnded();
 }
 
 void CPlayerInterface::battleNewRound(const BattleID & battleID) //called at the beginning of each turn, round=-1 is the tactic phase, round=0 is the first "normal" turn
@@ -1184,7 +1188,7 @@ void CPlayerInterface::showMapObjectSelectDialog(QuestionID questionID, const Co
 	{
 		if(!settings["general"]["enableUiEnhancements"].Bool())
 			break;
-		const CGTownInstance * t = dynamic_cast<const CGTownInstance *>(cb->getObj(obj));
+		const CGTownInstance * t = dynamic_cast<const CGTownInstance *>(cb->tryGetObj(obj));
 		if(t)
 		{
 			auto image = ENGINE->renderHandler().loadImage(AnimationPath::builtin("ITPA"), t->getTown()->clientInfo.icons[t->hasFort()][false] + 2, 0, EImageBlitMode::OPAQUE);
@@ -1288,7 +1292,7 @@ void CPlayerInterface::moveHero( const CGHeroInstance *h, const CGPath& path )
 	movementController->requestMovementStart(h, path);
 }
 
-void CPlayerInterface::showGarrisonDialog(const CArmedInstance * up, const CGHeroInstance * down, bool removableUnits, QuestionID questionID, const MetaString & customTitle)
+void CPlayerInterface::showGarrisonDialog(const CArmedInstance * up, const CGHeroInstance * down, QuestionID questionID, const MetaString & customTitle)
 {
 	EVENT_HANDLER_CALLED_BY_CLIENT;
 	auto onEnd = [this, questionID](){ cb->selectionMade(0, questionID); };
@@ -1301,7 +1305,7 @@ void CPlayerInterface::showGarrisonDialog(const CArmedInstance * up, const CGHer
 
 	waitForAllDialogs();
 
-	auto cgw = std::make_shared<CGarrisonWindow>(up, down, removableUnits, customTitle);
+	auto cgw = std::make_shared<CGarrisonWindow>(up, down, customTitle);
 	cgw->quit->addCallback(onEnd);
 	ENGINE->windows().pushWindow(cgw);
 }
@@ -1384,7 +1388,7 @@ void CPlayerInterface::beforeObjectPropertyChanged(const SetObjectProperty * sop
 {
 	if (sop->what == ObjProperty::OWNER)
 	{
-		const CGObjectInstance * obj = cb->getObj(sop->id, false);
+		const CGObjectInstance * obj = cb->tryGetObj(sop->id);
 
 		if(!obj)
 			return;
@@ -1408,7 +1412,7 @@ void CPlayerInterface::objectPropertyChanged(const SetObjectProperty * sop)
 
 	if (sop->what == ObjProperty::OWNER)
 	{
-		const CGObjectInstance * obj = cb->getObj(sop->id, false);
+		const CGObjectInstance * obj = cb->tryGetObj(sop->id);
 
 		if(!obj)
 			return;
@@ -1452,7 +1456,7 @@ void CPlayerInterface::initializeHeroTownList()
 
 	const std::optional<PlayerColor> callbackPlayer = cb->getPlayerID();
 	const PlayerColor localStatePlayer = callbackPlayer.value_or(playerID);
-	const PlayerState * playerState = cb->getPlayerState(localStatePlayer);
+	const PlayerState * playerState = cb->tryGetPlayerState(localStatePlayer);
 	if(playerState)
 		localState->deserialize(*playerState->playerLocalSettings);
 
@@ -2000,9 +2004,11 @@ void CPlayerInterface::tryShowNextPendingDialog()
 			return;
 		}
 
+		// dialog is destroyed together with its list node
+		const auto blockingPolicy = dialog.blockingPolicy;
 		dialogs.pop_front();
 
-		if(dialog.blockingPolicy != PendingDialog::Type::NonBlocking || showingDialog->isBusy())
+		if(blockingPolicy != PendingDialog::Type::NonBlocking || showingDialog->isBusy())
 			return;
 	}
 }
@@ -2037,51 +2043,18 @@ void CPlayerInterface::quickSaveGame()
 	txt.appendTextID("vcmi.adventureMap.savingQuickSave");
 	txt.replaceRawString(quickSavePath);
 	GAME->server().getGameChat().sendMessageGameplay(txt.toString(&GAME->translator()));
-	SelectionTab::rememberSave(quickSavePath);
 	GAME->interface()->cb->save(quickSavePath, false);
-	hasQuickSave = true;
-	if(adventureInt)
-		adventureInt->updateActiveState();
-}
-
-bool CPlayerInterface::checkQuickLoadingGame(bool verbose)
-{
-	const std::string quickSavePath = getQuickSavePath();
-	if(!CResourceHandler::get("local")->existsResource(ResourcePath(quickSavePath, EResType::SAVEGAME)))
-	{
-		if(verbose)
-			logGlobal->error("No quicksave file found at %s", quickSavePath);
-		else
-			logGlobal->trace("No quicksave file found at %s", quickSavePath);
-		hasQuickSave = false;
-		if(cb && adventureInt)
-			adventureInt->updateActiveState();
-		return false;
-	}
-	auto error = GAME->server().canQuickLoadGame(quickSavePath);
-	if(error)
-	{
-		if(verbose)
-			logGlobal->error("Cannot quick load game at %s: %s", quickSavePath, *error);
-		else
-			logGlobal->trace("Cannot quick load game at %s: %s", quickSavePath, *error);
-		hasQuickSave = false;
-		if(cb && adventureInt)
-			adventureInt->updateActiveState();
-		return false;
-	}
-	return true;
+	GAME->server().onQuickSaveWritten();
 }
 
 void CPlayerInterface::proposeQuickLoadingGame()
 {
-	if(!checkQuickLoadingGame(true))
+	if(!GAME->server().hasQuickSave())
 		return;
 
-	const std::string quickSavePath = getQuickSavePath();
-	auto onYes = [quickSavePath]() -> void
+	auto onYes = []() -> void
 	{
-		GAME->server().quickLoadGame(quickSavePath);
+		GAME->server().quickLoadGame();
 	};
 
 	GAME->interface()->showYesNoDialog(LIBRARY->generaltexth->translate("vcmi.adventureMap.confirmQuickLoadGame"), onYes, nullptr);
@@ -2156,6 +2129,10 @@ void CPlayerInterface::setColorScheme(ColorScheme scheme)
 
 std::optional<BattleAction> CPlayerInterface::makeSurrenderRetreatDecision(const BattleID & battleID, const BattleStateInfoForRetreat & battleState)
 {
+	// player who watches the battle can retreat on their own, but quick combat has nobody to stop it
+	if(!battleInt && battleState.canFlee && battleState.isStalemate())
+		return BattleAction::makeRetreat(battleState.ourSide);
+
 	return std::nullopt;
 }
 

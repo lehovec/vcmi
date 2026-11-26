@@ -65,12 +65,31 @@ enum class ESerializationVersion : int32_t
 	CREATURE_REFUSED_JOINING_REMOVED, // wandering creatures no longer store a refused offer to join, the visit tracks it
 	HOTA_HERO_LEVEL_OPTIONS, // persist HotA per-hero experience lock
 	BOAT_LAST_HERO, // boat remembers the last hero that used it, so Summon Boat can prefer boat of the caster
+	SAVE_CHUNKS, // saved game is stored as compressed chunks: metadata, map header, game state
+	GARRISON_DIALOG_REMOVABLE_UNITS_REMOVED, // GarrisonDialog pack no longer carries removableUnits, the client checks CArmedInstance::isLocked
+	MAP_EVENT_DISABLED, // map events can be disabled by map scripts
+	RANK_LIMITER_INCLUSIVE_MIN, // RankRangeLimiter accepts stacks of its minimal rank
+	SPARSE_RESOURCE_SET, // ResourceSet stores only resources present in the set
+	QUEST_HINT_COMPONENTS, // HotA scripted quests store components shown with their hint
+	TOWN_ALIGNMENT_EXCLUSION, // random town can be set to not match faction of a player
+	NEUTRAL_TOWN_EVENTS, // town events can affect neutral towns
+	LOBBY_MAP_INFO_PACK, // lobby sends map info in its own pack instead of lobby state
+	SPELL_ID_WITH_MASTERY, // spell id is combined with spell mastery level
+	LOBBY_SCENARIO_LIST, // lobby lists maps and saved games of the server and selects them by name
+	RUMOR_REWORK, // rumor state stores typed rumor and rumors told since their pool was exhausted
+	ARMAGEDDONS_BLADE_BEARER, // campaign scenario may allow only one hero to equip Armageddon's Blade
+	CAMPAIGN_ENEMY_HERO_CARRIED_OVER, // campaign scenario may carry over a hero that the player does not own
+	MAP_ALLOWED_DIFFICULTIES, // map header may restrict difficulties available to player
+	LOBBY_CAMPAIGN_ON_SERVER, // server loads campaigns by name and prepares their next scenario itself
+	CAMPAIGN_STATIC_DATA, // campaign state refers to its campaign by pointer, shared between start infos
+	VISITABLE_FROM_TOP_IN_OBJECT_TYPE, // object templates no longer store visitable directions, object type defines whether it is visitable from top
 	PLAYER_REJOIN, // player that left a multiplayer game can rejoin it, server repeats unanswered questions to the client
 
 	RELEASE_170 = HOTA_MAP_STACK_COUNT,
 	RELEASE_174 = CUSTOM_GARRISON_TITLE,
 
 	MINIMAL = RELEASE_170,
+	MINIMAL_LOBBY = CAMPAIGN_STATIC_DATA, // client and server of lobby reject each other below this version
 	CURRENT = PLAYER_REJOIN,
 };
 

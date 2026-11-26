@@ -53,16 +53,18 @@ class BattleFlowProcessor : boost::noncopyable
 	void stackTurnTrigger(const CBattleInfoCallback & battle, const CStack * stack);
 	void tryUnbindStack(const CBattleInfoCallback & battle, const CStack * stack);
 	void removeBrokenBindings(const CBattleInfoCallback & battle);
+	void removeGhosts(const CBattleInfoCallback & battle);
 	void setActiveStack(const CBattleInfoCallback & battle, const battle::Unit * stack, BattleUnitTurnReason reason);
 	double calculateTowerAttackValue(const CBattleInfoCallback& battle, const CStack* attacker, const CStack* target) const;
 
 	void makeStackDoNothing(const CBattleInfoCallback & battle, const CStack * next);
-	bool makeAutomaticAction(const CBattleInfoCallback & battle, const CStack * stack, const BattleAction & ba); //used when action is taken by stack without volition of player (eg. unguided catapult attack)
+	bool makeAutomaticAction(const CBattleInfoCallback & battle, const CStack * stack, const BattleAction & ba); //used when action is taken by the active stack without volition of player (eg. unguided catapult attack)
 
 public:
 	explicit BattleFlowProcessor(BattleProcessor * owner, CGameHandler * newGameHandler);
 
 	void onBattleStarted(const CBattleInfoCallback & battle);
 	void onTacticsEnded(const CBattleInfoCallback & battle);
-	void onActionMade(const CBattleInfoCallback & battle, const BattleAction & ba);
+	/// Activates the next unit. Valid is false for an action that the server refused and replaced with a turn skip
+	void onActionMade(const CBattleInfoCallback & battle, const BattleAction & ba, bool valid);
 };

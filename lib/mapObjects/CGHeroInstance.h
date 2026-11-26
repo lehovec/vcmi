@@ -80,6 +80,8 @@ private:
 	std::set<SpellID> spells; //known spells (spell IDs)
 	ObjectInstanceID visitedTown; //set if hero is visiting town or in the town garrison
 	ObjectInstanceID boardedBoat; //set to CGBoat when sailing
+	/// Special terrain, such as Cursed Ground, whose bonuses hero receives. Not serialized - restored from hero position
+	BattleField specialTerrain = BattleField::NONE;
 
 	ui32 movement; //remaining movement points
 	bool inTownGarrison; // if hero is in town garrison
@@ -168,6 +170,8 @@ public:
 	/// Returns ID of existing war machine that will be replaced if hero were to purchase new war machine
 	/// If there is no replaced war machine (for example slot is empty), method will return empty ArtifactID
 	ArtifactID getReplacedWarMachine(ArtifactID newWarMachine) const;
+	/// Returns slot that new war machine will be placed into: first free possible slot, or first possible slot if all are taken
+	ArtifactPosition getWarMachineSlot(ArtifactID warMachine) const;
 	/// Hero has spellbook artifact
 	bool hasSpellbook() const;
 	/// Hero has spellbook or any spell that can be cast without spellbook
@@ -182,6 +186,8 @@ public:
 	const std::set<SpellID> & getSpellsInSpellbook() const;
 	EAlignment getAlignment() const;
 	bool needsLastStack()const override;
+	/// Whether the hero can get this war machine in a dwelling or blacksmith: only one of each type, and never a catapult. A different machine in the same slot is replaced
+	bool canRecruitWarMachine(const ArtifactID & warMachine) const;
 
 	ResourceSet dailyIncome() const override;
 	std::vector<CreatureID> providedCreatures() const override;
@@ -216,6 +222,10 @@ public:
 	/// Returns true if hero has free secondary skill slot.
 	bool canLearnSkill() const;
 	bool canLearnSkill(const SecondarySkill & which) const;
+	/// Returns true if skill can be offered to hero as a new skill on level-up
+	bool canLearnSkillOnLevelUp(const SecondarySkill & which) const;
+	/// Returns true if campaign rules ban this skill from level-up offers of this hero
+	bool isSkillBannedOnLevelUp(const SecondarySkill & which) const;
 
 	void setExperience(si64 value, ChangeValueMode mode);
 	void setPrimarySkill(PrimarySkill primarySkill, si64 value, ChangeValueMode mode);
@@ -334,11 +344,18 @@ public:
 	/// Hero level and experience for UI, or a notice that hero can not gain more levels
 	MetaString getExperienceDescription() const;
 
-	TObjectTypeHandler getObjectHandler() const override;
+	const AObjectTypeHandler & getObjectHandler() const override;
 
 	void afterAddToMap(CMap * map) override;
 	void afterRemoveFromMap(CMap * map) override;
 	void restoreBonusSystem(CGameState & gs) override;
+	void attachToBonusSystem(CGameState & gs) override;
+	void detachFromBonusSystem(CGameState & gs) override;
+
+	/// Attaches hero to bonuses of special terrain at its current position, if any
+	void updateSpecialTerrain(CGameState & gs);
+	/// Detaches hero from bonuses of its special terrain, for example for duration of a battle
+	void leaveSpecialTerrain(CGameState & gs);
 
 	void updateFrom(const JsonNode & data) override;
 
@@ -348,6 +365,7 @@ public:
 
 	bool isCampaignYog() const;
 	bool isCampaignGem() const;
+	bool canEquipArmageddonsBlade() const;
 
 protected:
 	void setPropertyDer(ObjProperty what, ObjPropertyID identifier) override;//synchr
@@ -357,6 +375,7 @@ protected:
 	void serializeJsonOptions(JsonSerializeFormat & handler) override;
 
 private:
+	bool canLearnSkillIgnoringBans(const SecondarySkill & which) const;
 	void levelUpAutomaticallyOnce(IGameRandomizer & gameRandomizer);
 	void levelUpAutomatically(IGameRandomizer & gameRandomizer);
 	void initializeMapSpecifiedLevel(IGameRandomizer & gameRandomizer);

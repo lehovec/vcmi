@@ -55,7 +55,7 @@ void CBattleAI::initBattleInterface(std::shared_ptr<Environment> ENV, std::share
 {
 	env = ENV;
 	cb = CB;
-	playerID = *CB->getPlayerID();
+	playerID = CB->getPlayerID().value();
 	movesSkippedByDefense = 0;
 
 	logHexNumbers();
@@ -65,22 +65,6 @@ void CBattleAI::initBattleInterface(std::shared_ptr<Environment> ENV, std::share
 {
 	initBattleInterface(ENV, CB);
 	autobattlePreferences = autocombatPreferences;
-}
-
-BattleAction CBattleAI::useHealingTent(const BattleID & battleID, const CStack *stack)
-{
-	auto healingTargets = cb->getBattle(battleID)->battleGetStacks(CBattleInfoEssentials::ONLY_MINE);
-	std::map<int, const CStack*> woundHpToStack;
-	for(const auto * stack : healingTargets)
-	{
-		if(auto woundHp = stack->getMaxHealth() - stack->getFirstHPleft())
-			woundHpToStack[woundHp] = stack;
-	}
-
-	if(woundHpToStack.empty())
-		return BattleAction::makeDefend(stack);
-	else
-		return BattleAction::makeHeal(stack, woundHpToStack.rbegin()->second); //last element of the woundHpToStack is the most wounded stack
 }
 
 void CBattleAI::yourTacticPhase(const BattleID & battleID, int distance)
@@ -141,7 +125,7 @@ void CBattleAI::activeStack(const BattleID & battleID, const CStack * stack )
 	}
 	if(stack->hasBonusOfType(BonusType::SIEGE_WEAPON) && stack->hasBonusOfType(BonusType::HEALER))
 	{
-		cb->battleMakeUnitAction(battleID, useHealingTent(battleID, stack));
+		cb->battleMakeUnitAction(battleID, BattleAction::makeHeal(stack));
 		return;
 	}
 
@@ -156,13 +140,21 @@ void CBattleAI::activeStack(const BattleID & battleID, const CStack * stack )
 
 	result = evaluator.selectStackAction(stack);
 
-	if(autobattlePreferences.enableSpellsUsage && evaluator.canCastSpell())
+	// re-evaluating spells after each cast is slow when hero has many casts per turn (e.g. from cheats)
+	if(autobattlePreferences.enableSpellsUsage && heroCastBeforeUnit != stack->unitId() && evaluator.canCastSpell())
 	{
 		auto spelCasted = evaluator.attemptCastingSpell(stack);
 
+		// only known while hero can cast, so kept until the next chance to cast
+		heroCanBreachWalls = evaluator.canBreachWalls();
+
 		if(spelCasted)
+		{
+			heroCastBeforeUnit = stack->unitId();
 			return;
+		}
 	}
+	heroCastBeforeUnit.reset();
 
 	logAi->trace("Spellcast attempt completed in %lld", timeElapsed(start));
 
@@ -191,21 +183,20 @@ BattleAction CBattleAI::useCatapult(const BattleID & battleID, const CStack * st
 	if(cb->getBattle(battleID)->getAttackableWallParts().empty())
 		return BattleAction::makeDefend(stack);
 
-	// Action has no target - catapult will pick one on its own, according to its targeting rules
-	BattleAction attack;
-	attack.actionType = EActionType::CATAPULT;
-	attack.side = side;
-	attack.stackNumber = stack->unitId();
-
 	movesSkippedByDefense = 0;
 
-	return attack;
+	// catapult will pick a target on its own, according to its targeting rules
+	return BattleAction::makeCatapultShot(stack);
 }
 
 void CBattleAI::battleStart(const BattleID & battleID, const CCreatureSet *army1, const CCreatureSet *army2, int3 tile, const CGHeroInstance *hero1, const CGHeroInstance *hero2, BattleSide Side, bool replayAllowed)
 {
 	LOG_TRACE(logAi);
 	side = Side;
+	lastEnemyCreatureCount = std::numeric_limits<int>::max();
+	lastEnemyLossRound = 0;
+	heroCastBeforeUnit.reset();
+	heroCanBreachWalls = false;
 	auto tacticsSettings = TacticsHandler::Settings{.enabled = autobattlePreferences.enableTacticsUsage};
 	tacticsHandler = std::make_unique<TacticsHandler>(cb, battleID, tacticsSettings);
 }
@@ -224,6 +215,7 @@ std::optional<BattleAction> CBattleAI::considerFleeingOrSurrendering(const Battl
 	bs.ourSide = cb->getBattle(battleID)->battleGetMySide();
 	bs.ourHero = cb->getBattle(battleID)->battleGetMyHero();
 	bs.enemyHero = nullptr;
+	int enemyCreatureCount = 0;
 
 	for(auto stack : cb->getBattle(battleID)->battleGetAllStacks(false))
 	{
@@ -234,26 +226,33 @@ std::optional<BattleAction> CBattleAI::considerFleeingOrSurrendering(const Battl
 			else
 			{
 				bs.enemyStacks.push_back(stack);
+				enemyCreatureCount += stack->getCount();
 				bs.enemyHero = cb->getBattle(battleID)->battleGetOwnerHero(stack);
 			}
 		}
 	}
 
+	int round = cb->getBattle(battleID)->battleGetRound();
+	if(enemyCreatureCount < lastEnemyCreatureCount)
+		lastEnemyLossRound = round;
+	lastEnemyCreatureCount = enemyCreatureCount;
+
+	// units wait behind intact walls while hero still has mana to breach them
+	if(heroCanBreachWalls)
+	{
+		movesSkippedByDefense = 0;
+		lastEnemyLossRound = round;
+	}
+
 	bs.turnsSkippedByDefense = movesSkippedByDefense / bs.ourStacks.size();
+	bs.turnsWithoutEnemyLosses = round - lastEnemyLossRound;
 
 	if(!bs.canFlee && !bs.canSurrender)
 	{
 		return std::nullopt;
 	}
 
-	auto result = cb->makeSurrenderRetreatDecision(battleID, bs);
-
-	if(!result && bs.canFlee && bs.turnsSkippedByDefense > 30)
-	{
-		return BattleAction::makeRetreat(bs.ourSide);
-	}
-
-	return result;
+	return cb->makeSurrenderRetreatDecision(battleID, bs);
 }
 
 

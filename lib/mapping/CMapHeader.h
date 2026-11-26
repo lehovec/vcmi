@@ -242,6 +242,8 @@ public:
 	MetaString name;
 	MetaString description;
 	EMapDifficulty difficulty;
+	/// difficulties that player may choose to play this map on
+	MapDifficultySet allowedDifficulties;
 	MetaString author;
 	MetaString authorContact;
 	MetaString mapVersion;
@@ -280,6 +282,8 @@ public:
 	template <typename Handler>
 	void serialize(Handler & h)
 	{
+		// NOTE: this is the entire text container of the map, including texts of events and map objects.
+		// Header of a saved game is stored with all of them, and lobby sends them to every client
 		h & *texts;
 		h & version;
 		h & mods;
@@ -313,6 +317,8 @@ public:
 		}
 
 		h & difficulty;
+		if (h.version >= Handler::Version::MAP_ALLOWED_DIFFICULTIES)
+			h & allowedDifficulties;
 
 		h & levelLimit;
 		h & areAnyPlayers;

@@ -15,6 +15,7 @@
 #include "../../lib/battle/BattleLayout.h"
 #include "../../lib/CStack.h"
 #include "../../lib/gameState/GameStatePackVisitor.h"
+#include "../../lib/networkPacks/PacksForClient.h"
 #include "../../lib/networkPacks/PacksForClientBattle.h"
 #include "../../lib/networkPacks/SetStackEffect.h"
 
@@ -421,9 +422,14 @@ void HypotheticBattle::removeUnitBonus(uint32_t id, const std::vector<Bonus> & b
 	bonusTreeVersion++;
 }
 
+EWallState HypotheticBattle::getWallState(EWallPart partOfWall) const
+{
+	return vstd::find_or(wallStates, partOfWall, BattleProxy::getWallState(partOfWall));
+}
+
 void HypotheticBattle::setWallState(EWallPart partOfWall, EWallState state)
 {
-	//TODO:HypotheticBattle::setWallState
+	wallStates[partOfWall] = state;
 }
 
 void HypotheticBattle::addObstacle(const ObstacleChanges & changes)
@@ -488,8 +494,7 @@ void HypotheticBattle::makeWait(const battle::Unit * activeStack)
 	auto unit = getForUpdate(activeStack->unitId());
 
 	resetActiveUnit();
-	unit->waiting = true;
-	unit->waitedThisTurn = true;
+	unit->setTurnStatus(battle::UnitTurnStatus::WAITING);
 }
 
 HypotheticBattle::HypotheticServerCallback::HypotheticServerCallback(HypotheticBattle * owner_)
@@ -520,6 +525,10 @@ bool HypotheticBattle::HypotheticServerCallback::rollCombatAbility(const IBattle
 
 void HypotheticBattle::HypotheticServerCallback::apply(CPackForClient & pack)
 {
+	// battle-wide bonuses from combat scripts rely on limiters, which hypothetical units do not evaluate
+	if(dynamic_cast<GiveBonus *>(&pack))
+		return;
+
 	logAi->error("Package of type %s is not allowed in battle evaluation", typeid(pack).name());
 }
 

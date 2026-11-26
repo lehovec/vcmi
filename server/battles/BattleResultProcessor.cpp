@@ -59,6 +59,24 @@ CasualtiesAfterBattle::CasualtiesAfterBattle(const CBattleInfoCallback & battle,
 		return true;
 	});
 
+	// Hero whose army would consist only of units resurrected for this battle keeps one of them,
+	// otherwise a victorious hero would be removed from the map
+	const CStack * lastResurrectedStack = nullptr;
+	bool hasPermanentUnits = false;
+	for(const CStack * st : allStacks)
+	{
+		if(st->unitSlot() == SlotID::COMMANDER_SLOT_PLACEHOLDER && st->alive())
+			hasPermanentUnits = true;
+
+		if(!st->unitSlot().validSlot() || !st->alive())
+			continue;
+
+		if(st->health.available() > static_cast<int64_t>(st->health.getResurrected()) * st->getMaxHealth())
+			hasPermanentUnits = true;
+		else
+			lastResurrectedStack = st;
+	}
+
 	for(const CStack * stConst : allStacks)
 	{
 		// Use const cast - in order to call non-const "takeResurrected" for proper calculation of casualties
@@ -67,7 +85,7 @@ CasualtiesAfterBattle::CasualtiesAfterBattle(const CBattleInfoCallback & battle,
 
 		logGlobal->debug("Calculating casualties for %s", st->nodeName());
 
-		st->health.takeResurrected();
+		st->health.takeResurrected(!hasPermanentUnits && stConst == lastResurrectedStack);
 
 		if(st->unitSlot() == SlotID::WAR_MACHINES_SLOT)
 		{
@@ -252,7 +270,7 @@ void BattleResultProcessor::endBattle(const CBattleInfoCallback & battle)
 	if(heroDefender)
 		battleResult->exp[BattleSide::DEFENDER] = heroDefender->calculateXp(battleResult->exp[BattleSide::DEFENDER]);
 
-	const auto * defenderPlayer = gameHandler->gameInfo().getPlayerState(battle.getBattle()->getSidePlayer(BattleSide::DEFENDER));
+	const auto * defenderPlayer = gameHandler->gameInfo().tryGetPlayerState(battle.getBattle()->getSidePlayer(BattleSide::DEFENDER));
 	bool isDefenderHuman = defenderPlayer && defenderPlayer->isHuman();
 
 	auto & typedBattleActivity = gameHandler->battles->getBattleActivity(battle);
@@ -262,7 +280,7 @@ void BattleResultProcessor::endBattle(const CBattleInfoCallback & battle)
 	finishingBattles[battle.getBattle()->getBattleID()] = std::make_unique<FinishingBattleHelper>(battle, *battleResult);
 
 	// in battles against neutrals, 1st player can ask to replay battle manually
-	const auto * attackerPlayer = gameHandler->gameInfo().getPlayerState(battle.getBattle()->getSidePlayer(BattleSide::ATTACKER));
+	const auto * attackerPlayer = gameHandler->gameInfo().tryGetPlayerState(battle.getBattle()->getSidePlayer(BattleSide::ATTACKER));
 	bool isAttackerHuman = attackerPlayer && attackerPlayer->isHuman();
 	bool onlyOnePlayerHuman = isAttackerHuman != isDefenderHuman;
 	// in battles against neutrals attacker can ask to replay battle manually, additionally in battles against AI player human side can also ask for replay
@@ -313,7 +331,9 @@ void BattleResultProcessor::endBattleConfirm(const CBattleInfoCallback & battle)
 		if (winnerHero)
 		{
 			gameHandler->giveExperienceWithoutLevelUp(winnerHero, battleResult->exp[finishingBattle->winnerSide]);
-			levellingHero = winnerHero->id;
+			// the game ends right after a battle-only battle, nobody would use the new level
+			if(!gameHandler->gameState().getMap().battleOnly)
+				levellingHero = winnerHero->id;
 		}
 	}
 
@@ -456,6 +476,7 @@ void BattleResultProcessor::battleFinalize(const BattleID & battleID, const Batt
 			{
 				const auto spell = spellId.toEntity(LIBRARY->spells());
 				if(spell
+					&& spell->isCommonHeroSpell()
 					&& spell->getLevel() <= spellLevelLimit
 					&& !winnerHero->spellbookContainsSpell(spell->getId())
 					&& gameHandler->getRandomGenerator().nextInt(99) < winnerHero->valOfBonuses(BonusType::LEARN_BATTLE_SPELL_CHANCE))
@@ -503,7 +524,7 @@ void BattleResultProcessor::battleFinalize(const BattleID & battleID, const Batt
 	}
 
 	// Moving artifacts handling
-	if(result.result == EBattleResult::NORMAL && winnerHero && winnerHasUnitsLeft)
+	if(result.result == EBattleResult::NORMAL && winnerHero && winnerHasUnitsLeft && !gameHandler->gameState().getMap().battleOnly)
 	{
 		CArtifactFittingSet artFittingSet(*winnerHero);
 		const auto addArtifactToTransfer = [this, &artFittingSet, &dyingArtifacts, winnerHero](BulkMoveArtifacts & pack, const ArtifactPosition & srcSlot, const CArtifactInstance * art)

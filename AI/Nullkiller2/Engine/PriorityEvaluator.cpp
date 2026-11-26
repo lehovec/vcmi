@@ -130,7 +130,7 @@ int getVisibleEnemyTownCount(const CGTownInstance * town, const Nullkiller * aiN
 		return 0;
 
 	int result = 0;
-	for(const auto * visibleTown : aiNk->cc->getTownsInfo(false))
+	for(const auto * visibleTown : aiNk->cc->getVisibleTowns())
 	{
 		if(visibleTown->getOwner() == owner)
 			result++;
@@ -465,10 +465,10 @@ float RewardEvaluator::getCombinedResourceRequirementStrength(const TResources &
 {
 	float sum = 0.0f;
 
-	for(TResources::nziterator it(res); it.valid(); it++)
+	for(const auto & [resource, amount] : res.nonZeroEntries())
 	{
-		auto calculation = 0.5f * getNowResourceRequirementStrength(it->resType)
-			+ 0.5f * getTotalResourceRequirementStrength(it->resType);
+		auto calculation = 0.5f * getNowResourceRequirementStrength(resource)
+			+ 0.5f * getTotalResourceRequirementStrength(resource);
 
 		// Even not required resources should be valuable because they shouldn't be left for the enemies to collect
 		sum += std::min(MINIMUM_STRATEGICAL_VALUE_NON_TOWN, calculation);
@@ -893,7 +893,7 @@ public:
 				}
 			}
 
-			const TerrainTile * tile = evaluationContext.evaluator.aiNk->cc->getTile(task->tile, false);
+			const TerrainTile * tile = evaluationContext.evaluator.aiNk->cc->tryGetTile(task->tile);
 			if(tile && tile->roadType != RoadId::NO_ROAD)
 				evaluationContext.explorePriority = 1;
 		}
@@ -928,7 +928,7 @@ public:
 		const auto role = evaluator.aiNk->heroManager->getHeroRoleOrDefaultInefficient(probe.hero);
 		for(const ObjectInstanceID objectId : probe.rewardsBehind)
 		{
-			const auto * target = evaluator.aiNk->cc->getObj(objectId, false);
+			const auto * target = evaluator.aiNk->cc->tryGetObj(objectId);
 			if(!target)
 				continue;
 
@@ -1112,7 +1112,7 @@ public:
 		bool checkGold = evaluationContext.danger == 0;
 		auto army = path.heroArmy;
 
-		const CGObjectInstance * target = aiNk->cc->getObj((ObjectInstanceID)task->objid, false);
+		const CGObjectInstance * target = aiNk->cc->tryGetObj((ObjectInstanceID)task->objid);
 		auto heroRole = evaluationContext.evaluator.aiNk->heroManager->getHeroRoleOrDefaultInefficient(hero);
 
 		if(heroRole == HeroRole::MAIN)
@@ -1639,7 +1639,8 @@ float PriorityEvaluator::evaluate(
 
 				if(priorityTier == EXPLORE_AND_GATHER && evaluationContext.enemyHeroDangerRatio > maxEnemyDangerRatio)
 					return 0;
-				if(priorityTier == ESCAPE && task->hero)
+				// tasks without a destination tile, such as staying in a town, do not move the hero away from the threat
+				if(priorityTier == ESCAPE && task->hero && task->tile.isValid())
 				{
 					const auto currentTileThreat = aiNk->dangerHitMap->getTileThreat(task->hero->visitablePos());
 					if(currentTileThreat.fastestDanger.turn < 1 && currentTileThreat.fastestDanger.danger > task->hero->estimateHeroCombatValue())
@@ -1790,8 +1791,8 @@ float PriorityEvaluator::evaluate(
 					if(!resourcesAvailable.canAfford(evaluationContext.buildingCost))
 					{
 						TResources needed = evaluationContext.buildingCost - resourcesAvailable;
-						needed.positive();
-						int turnsTo = needed.maxPurchasableCount(income);
+						needed.removeNegative();
+						int turnsTo = needed.turnsToAccumulate(income);
 						bool haveEverythingButGold = true;
 
 						for(const GameResID & i : LIBRARY->resourceTypeHandler->getAllObjects())

@@ -11,6 +11,7 @@
 #pragma once
 
 #include "BattleUnitTurnReason.h"
+#include "UnitTurnStatus.h"
 #include "Unit.h"
 #include "../bonuses/BonusCache.h"
 
@@ -53,6 +54,9 @@ class DLL_LINKAGE CShots : public CAmmo
 public:
 	explicit CShots(const battle::Unit * Owner);
 
+	/// Copies state, but keeps bonus queries of this unit
+	CShots & operator=(const CShots & other);
+
 	bool isLimited() const override;
 	int32_t total() const override;
 
@@ -74,15 +78,22 @@ class CRetaliations : public CAmmo
 public:
 	explicit CRetaliations(const battle::Unit * Owner);
 
+	/// Copies state, but keeps bonus queries of this unit
+	CRetaliations & operator=(const CRetaliations & other);
+
 	bool isLimited() const override;
 	int32_t total() const override;
 	void reset() override;
+
+	/// Whether retaliation is possible once the incoming attack removes UNTIL_BEING_ATTACKED bonuses
+	bool canUseAfterBeingAttacked() const;
 
 	void serializeJson(JsonSerializeFormat & handler) override;
 private:
 	mutable int32_t totalCache;
 
 	BonusValueCache noRetaliation;
+	BonusValueCache noRetaliationPersistent;
 	BonusValueCache unlimited;
 };
 
@@ -110,7 +121,8 @@ public:
 	/// returns total initial health
 	int64_t total() const;
 
-	void takeResurrected();
+	/// Removes units resurrected only for this battle, optionally leaving one of them alive
+	void takeResurrected(bool keepLastUnit = false);
 
 	void serializeJson(JsonSerializeFormat & handler);
 private:
@@ -127,17 +139,12 @@ class DLL_LINKAGE CUnitState : public Unit
 {
 public:
 	bool cloned;
-	bool defending;
 	bool drainedMana;
 	bool fear;
 	bool hadMorale;
-	bool castSpellThisTurn;
 	bool ghost;
 	bool ghostPending;
-	bool movedThisRound;
 	bool summoned;
-	bool waiting;
-	bool waitedThisTurn; //"waited()" that stays true for full turn after wait - needed as UI button hackfix
 
 	CCasts casts;
 	CRetaliations counterAttacks;
@@ -186,6 +193,7 @@ public:
 	int32_t manaLimit() const override;
 
 	bool ableToRetaliate() const override;
+	bool ableToRetaliateAfterBeingAttacked() const override;
 	bool alive() const override;
 	bool isGhost() const override;
 	bool isFrozen() const override;
@@ -228,6 +236,13 @@ public:
 	bool willMove(int turn = 0) const override;
 	bool waited(int turn = 0) const override;
 
+	UnitTurnStatus getTurnStatus() const;
+	void setTurnStatus(UnitTurnStatus status);
+	/// Waited at some point of the current round, unlike waited() also after acting since then
+	bool waitedThisRound() const;
+	bool castSpellThisTurn() const;
+	void setCastSpellThisTurn(bool value);
+
 	std::shared_ptr<Unit> acquire() const override;
 	std::shared_ptr<CUnitState> acquireState() const override;
 
@@ -264,6 +279,10 @@ public:
 
 private:
 	const IUnitEnvironment * env;
+
+	UnitTurnStatus turnStatus = UnitTurnStatus::READY;
+	bool hasWaitedThisRound = false;
+	bool hasCastSpellThisTurn = false;
 
 	BonusCachePerTurn immobilizedPerTurn;
 	BonusCachePerTurn stackSpeedPerTurn;

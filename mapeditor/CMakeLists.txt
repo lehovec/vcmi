@@ -2,6 +2,8 @@ set(editor_SRCS
 		StdInc.cpp
 		main.cpp
 		mainwindow.cpp
+		editorstartup.cpp
+		randommapcli.cpp
 		editorbridge.cpp
 		BitmapHandler.cpp
 		maphandler.cpp
@@ -37,7 +39,8 @@ set(editor_SRCS
 		inspector/armywidget.cpp
 		inspector/messagewidget.cpp
 		inspector/rewardswidget.cpp
-		inspector/questwidget.cpp
+		inspector/questsourcewidget.cpp
+		inspector/questguardwidget.cpp
 		inspector/heroartifactswidget.cpp
 		inspector/artifactwidget.cpp
 		inspector/heroskillswidget.cpp
@@ -48,6 +51,8 @@ set(editor_SRCS
 		inspector/abilitieswidget.cpp
 		inspector/scholarwidget.cpp
 		inspector/shrinewidget.cpp
+		inspector/segments/rewardwidget.cpp
+		inspector/segments/questwidget.cpp
 		resourceExtractor/ResourceConverter.cpp
 		helper.cpp
 		campaigneditor/campaigneditor.cpp
@@ -79,6 +84,8 @@ endif()
 set(editor_HEADERS
 		StdInc.h
 		mainwindow.h
+		editorstartup.h
+		randommapcli.h
 		editorbridge.h
 		BitmapHandler.h
 		maphandler.h
@@ -114,7 +121,8 @@ set(editor_HEADERS
 		inspector/armywidget.h
 		inspector/messagewidget.h
 		inspector/rewardswidget.h
-		inspector/questwidget.h
+		inspector/questsourcewidget.h
+		inspector/questguardwidget.h
 		inspector/heroartifactswidget.h
 		inspector/artifactwidget.h
 		inspector/heroskillswidget.h
@@ -127,6 +135,8 @@ set(editor_HEADERS
 		inspector/scholarwidget.h
 		inspector/shrinewidget.h
 		inspector/WidgetInitializationException.h
+		inspector/segments/rewardwidget.h
+		inspector/segments/questwidget.h
 		resourceExtractor/ResourceConverter.h
 		mapeditorroles.h
 		maplayerselectiondialog.h
@@ -181,15 +191,19 @@ set(editor_FORMS
 		inspector/armywidget.ui
 		inspector/messagewidget.ui
 		inspector/rewardswidget.ui
-		inspector/questwidget.ui
+		inspector/questsourcewidget.ui
+		inspector/questguardwidget.ui
 		inspector/heroartifactswidget.ui
 		inspector/artifactwidget.ui
 		inspector/heroskillswidget.ui
+		inspector/herospellwidget.ui
 		inspector/portraitwidget.ui
 		inspector/playerselectionwidget.ui
 		inspector/abilitieswidget.ui
 		inspector/scholarwidget.ui
 		inspector/shrinewidget.ui
+		inspector/segments/rewardwidget.ui
+		inspector/segments/questwidget.ui
 		campaigneditor/campaigneditor.ui
 		campaigneditor/campaignproperties.ui
 		campaigneditor/scenarioproperties.ui
@@ -220,6 +234,7 @@ set(editor_TS
 	"${translationsDir}/tchinese.ts"
 	"${translationsDir}/czech.ts"
 	"${translationsDir}/dutch.ts"
+	"${translationsDir}/faroese.ts"
 	"${translationsDir}/filipino.ts"
 	"${translationsDir}/finnish.ts"
 	"${translationsDir}/french.ts"
@@ -230,6 +245,7 @@ set(editor_TS
 	"${translationsDir}/japanese.ts"
 	"${translationsDir}/korean.ts"
 	"${translationsDir}/latvian.ts"
+	"${translationsDir}/lithuanian.ts"
 	"${translationsDir}/norwegian.ts"
 	"${translationsDir}/polish.ts"
 	"${translationsDir}/portuguese.ts"
@@ -277,10 +293,6 @@ endif()
 
 assign_source_group(${editor_SRCS} ${editor_HEADERS} ${editor_RESOURCES} ${editor_TS} ${editor_ICON})
 
-set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTOUIC ON)
-set(CMAKE_AUTORCC ON)
-
 if(POLICY CMP0071)
 	cmake_policy(SET CMP0071 NEW)
 endif()
@@ -299,6 +311,9 @@ else()
 	endif()
 endif()
 
+set_target_properties(vcmieditor PROPERTIES AUTOMOC ON)
+set_target_properties(vcmieditor PROPERTIES AUTORCC ON)
+
 if(ENABLE_TRANSLATIONS)
 	if(TARGET Qt6::Core)
 		set(_editor_res_prefix "/editor/${translationsDir}")
@@ -309,6 +324,8 @@ if(ENABLE_TRANSLATIONS)
 				${CMAKE_CURRENT_BINARY_DIR})
 	endif()
 endif()
+
+qt_wrap_ui(vcmieditor editor_FORMS ${editor_FORMS})
 
 target_sources(vcmieditor PRIVATE
 	${editor_SRCS}
@@ -371,7 +388,7 @@ enable_pch(vcmieditor)
 install(TARGETS vcmieditor DESTINATION ${BIN_DIR})
 
 # Install icons and desktop file on Linux
-if(NOT WIN32 AND NOT APPLE)
+if(NOT WIN32 AND NOT APPLE AND NOT ANDROID)
 	foreach(iconSize 32 48 64 128 256)
 		install(FILES "icons/mapeditor.${iconSize}x${iconSize}.png"
 			DESTINATION "share/icons/hicolor/${iconSize}x${iconSize}/apps"

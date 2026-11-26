@@ -12,6 +12,9 @@
 #include <vstd/ContainerUtils.h>
 #include "CRmgTemplate.h"
 #include "Functions.h"
+#include "PenroseTiling.h"
+
+#include <algorithm>
 
 #include "../TerrainHandler.h"
 #include "../GameLibrary.h"
@@ -34,6 +37,21 @@ namespace
 	std::string encodeZoneId(si32 id)
 	{
 		return std::to_string(id);
+	}
+
+	void serializeMonsterJoining(JsonSerializeFormat & handler, rmg::MonsterJoiningOptions & options)
+	{
+		if(handler.saving
+			&& !options.character
+			&& !options.aggression
+			&& !options.joiningPercentage
+			&& !options.joinOnlyForMoney)
+		{
+			return;
+		}
+
+		auto guard = handler.enterStruct("monsterJoining");
+		options.serializeJson(handler);
 	}
 }
 
@@ -196,9 +214,14 @@ std::optional<int> ZoneOptions::getOwner() const
 
 std::set<TerrainId> ZoneOptions::getTerrainTypes() const
 {
+	return getTerrainTypes(*LIBRARY);
+}
+
+std::set<TerrainId> ZoneOptions::getTerrainTypes(const GameLibrary & library) const
+{
 	if (terrainTypes.empty())
 	{
-		return vstd::difference(getDefaultTerrainTypes(), bannedTerrains);
+		return vstd::difference(getDefaultTerrainTypes(library), bannedTerrains);
 	}
 	else
 	{
@@ -211,10 +234,10 @@ void ZoneOptions::setTerrainTypes(const std::set<TerrainId> & value)
 	terrainTypes = value;
 }
 
-std::set<TerrainId> ZoneOptions::getDefaultTerrainTypes() const
+std::set<TerrainId> ZoneOptions::getDefaultTerrainTypes(const GameLibrary & library) const
 {
 	std::set<TerrainId> terrains;
-	for(const auto & terrain : LIBRARY->terrainTypeHandler->objects)
+	for(const auto & terrain : library.terrainTypeHandler->getObjects())
 	{
 		if (terrain->isLand() && terrain->isPassable())
 		{
@@ -224,17 +247,22 @@ std::set<TerrainId> ZoneOptions::getDefaultTerrainTypes() const
 	return terrains;
 }
 
-std::set<FactionID> ZoneOptions::getDefaultTownTypes() const
+std::set<FactionID> ZoneOptions::getDefaultTownTypes(const GameLibrary & library) const
 {
-	return LIBRARY->townh->getDefaultAllowed();
+	return library.townh->getDefaultAllowed();
 }
 
 std::set<FactionID> ZoneOptions::getTownTypes() const
 {
+	return getTownTypes(*LIBRARY);
+}
+
+std::set<FactionID> ZoneOptions::getTownTypes(const GameLibrary & library) const
+{
 	if (townTypes.empty())
 	{
 		//Assume that all towns are allowed, unless banned
-		return vstd::difference(getDefaultTownTypes(), bannedTownTypes);
+		return vstd::difference(getDefaultTownTypes(library), bannedTownTypes);
 	}
 	else 
 	{
@@ -328,6 +356,16 @@ TRmgTemplateZoneId ZoneOptions::getCustomObjectsLikeZone() const
 	return customObjectsLikeZone;
 }
 
+MonsterJoiningOptions ZoneOptions::getMonsterJoining() const
+{
+	return monsterJoining;
+}
+
+void ZoneOptions::setMonsterJoining(const MonsterJoiningOptions & value)
+{
+	monsterJoining = value;
+}
+
 TRmgTemplateZoneId ZoneOptions::getTownsLikeZone() const
 {
 	return townsLikeZone;
@@ -386,14 +424,14 @@ void ZoneOptions::setRoadOption(int connectionId, rmg::ERoadOption roadOption)
 		if(connection.getId() == connectionId)
 		{
 			connection.setRoadOption(roadOption);
-			logGlobal->info("Set road option for connection %d between zones %d and %d to %s", 
+			logRmg->info("Set road option for connection %d between zones %d and %d to %s", 
 				connectionId, connection.getZoneA(), connection.getZoneB(), 
 				roadOption == rmg::ERoadOption::ROAD_TRUE ? "true" : 
 				roadOption == rmg::ERoadOption::ROAD_FALSE ? "false" : "random");
 			return;
 		}
 	}
-	logGlobal->warn("Failed to find connection with ID %d in zone %d", connectionId, id);
+	logRmg->warn("Failed to find connection with ID %d in zone %d", connectionId, id);
 }
 
 std::vector<TRmgTemplateZoneId> ZoneOptions::getConnectedZoneIds() const
@@ -456,7 +494,7 @@ void ZoneOptions::setBannedTownTypes(const std::set<FactionID> & value)
 	bannedTownTypes = value;
 }
 
-void ZoneOptions::serializeJson(JsonSerializeFormat & handler)
+void ZoneOptions::serializeJson(JsonSerializeFormat & handler, const CObjectClassesHandler & objects)
 {
 	static const std::vector<std::string> zoneTypes =
 	{
@@ -544,7 +582,11 @@ void ZoneOptions::serializeJson(JsonSerializeFormat & handler)
 		handler.serializeIdMap<GameResID, ui16>("mines", mines);
 	}
 
-	handler.serializeStruct("customObjects", objectConfig);
+	{
+		auto guard = handler.enterStruct("customObjects");
+		objectConfig.serializeJson(handler, objects);
+	}
+	serializeMonsterJoining(handler, monsterJoining);
 	handler.serializeInt("visiblePositionX", visiblePosition.x);
 	handler.serializeInt("visiblePositionY", visiblePosition.y);
 	handler.serializeFloat("visibleSize", visibleSize);
@@ -630,10 +672,11 @@ rmg::ERoadOption ZoneConnection::getRoadOption() const
 
 bool ZoneConnection::needsPassage() const
 {
-	//repulsive connections are virtual, forced portals bring their own, self-connections are an intended portal
+	//repulsive connections are virtual; forced portals and one-way portals bring their own; self-connections are an intended portal
 	return zoneA != zoneB
 		&& connectionType != rmg::EConnectionType::REPULSIVE
-		&& connectionType != rmg::EConnectionType::FORCE_PORTAL;
+		&& connectionType != rmg::EConnectionType::FORCE_PORTAL
+		&& connectionType != rmg::EConnectionType::ONE_WAY;
 }
 
 void ZoneConnection::setRoadOption(rmg::ERoadOption roadOption)
@@ -659,7 +702,8 @@ void ZoneConnection::serializeJson(JsonSerializeFormat & handler)
 		"fictive",
 		"repulsive",
 		"wide",
-		"forcePortal"
+		"forcePortal",
+		"oneWay"
 	};
 
 	static const std::vector<std::string> roadOptions =
@@ -786,7 +830,37 @@ const std::vector<ZoneConnection> & CRmgTemplate::getConnectedZoneIds() const
 
 void CRmgTemplate::validate() const
 {
-	//TODO add some validation checks, throw on failure
+	const auto checkZoneLink = [this](const std::string & field, TRmgTemplateZoneId target)
+	{
+		if(target != rmg::ZoneOptions::NO_ZONE && !zones.count(target))
+			throw std::runtime_error(boost::str(boost::format("'%s' refers to zone %d that does not exist") % field % target));
+	};
+
+	for(const auto & [id, zone] : zones)
+	{
+		const std::string zonePath = "zones/" + std::to_string(id) + "/";
+
+		checkZoneLink(zonePath + "townsLikeZone", zone->getTownsLikeZone());
+		checkZoneLink(zonePath + "minesLikeZone", zone->getMinesLikeZone());
+		checkZoneLink(zonePath + "terrainTypeLikeZone", zone->getTerrainTypeLikeZone());
+		checkZoneLink(zonePath + "treasureLikeZone", zone->getTreasureLikeZone());
+		checkZoneLink(zonePath + "customObjectsLikeZone", zone->getCustomObjectsLikeZone());
+
+		for(const auto & hint : zone->getTownHints())
+		{
+			checkZoneLink(zonePath + "townHints/likeZone", hint.likeZone);
+			for(const auto & notLikeZone : hint.notLikeZone)
+				checkZoneLink(zonePath + "townHints/notLikeZone", notLikeZone);
+			checkZoneLink(zonePath + "townHints/relatedToZoneTerrain", hint.relatedToZoneTerrain);
+		}
+	}
+
+	for(const auto & connection : connections)
+	{
+		const std::string connectionPath = "connections/" + std::to_string(connection.getId()) + "/";
+		checkZoneLink(connectionPath + "a", connection.getZoneA());
+		checkZoneLink(connectionPath + "b", connection.getZoneB());
+	}
 }
 
 std::pair<int3, int3> CRmgTemplate::getMapSizes() const
@@ -899,7 +973,7 @@ int CRmgTemplate::CPlayerCountRange::minValue() const
 	return *std::ranges::min_element(numbers);
 }
 
-void CRmgTemplate::serializeJson(JsonSerializeFormat & handler)
+void CRmgTemplate::serializeJson(JsonSerializeFormat & handler, const CObjectClassesHandler & objects)
 {
 	handler.serializeString("name", name);
 	handler.serializeString("description", description);
@@ -908,17 +982,34 @@ void CRmgTemplate::serializeJson(JsonSerializeFormat & handler)
 	serializePlayers(handler, players, "players");
 	serializePlayers(handler, humanPlayers, "humans"); // TODO: Rename this parameter
 
-	handler.serializeIdArray("bannedSpells", bannedSpells);
-	handler.serializeIdArray("bannedArtifacts", bannedArtifacts);
-	handler.serializeIdArray("bannedSkills", bannedSkills);
-	handler.serializeIdArray("bannedHeroes", bannedHeroes);
+	handler.serializeIdArray("bannedSpells", banned.spells);
+	handler.serializeIdArray("bannedArtifacts", banned.artifacts);
+	handler.serializeIdArray("bannedSkills", banned.skills);
+	handler.serializeIdArray("bannedHeroes", banned.heroes);
 
-	handler.serializeIdArray("enabledSpells", enabledSpells);
-	handler.serializeIdArray("enabledArtifacts", enabledArtifacts);
-	handler.serializeIdArray("enabledSkills", enabledSkills);
-	handler.serializeIdArray("enabledHeroes", enabledHeroes);
+	handler.serializeIdArray("enabledSpells", enabled.spells);
+	handler.serializeIdArray("enabledArtifacts", enabled.artifacts);
+	handler.serializeIdArray("enabledSkills", enabled.skills);
+	handler.serializeIdArray("enabledHeroes", enabled.heroes);
+
+	handler.serializeFloat("penroseTileScale", penroseTileScale, 1.0f);
+	if(!handler.saving && (penroseTileScale < PenroseTiling::MIN_TILE_SCALE || penroseTileScale > PenroseTiling::MAX_TILE_SCALE))
+	{
+		logRmg->warn("Template %s: penroseTileScale %g is outside [%g, %g], clamping",
+			(id.empty() ? name : id),
+			penroseTileScale,
+			PenroseTiling::MIN_TILE_SCALE,
+			PenroseTiling::MAX_TILE_SCALE);
+		penroseTileScale = std::clamp(penroseTileScale, PenroseTiling::MIN_TILE_SCALE, PenroseTiling::MAX_TILE_SCALE);
+	}
 
 	*mapSettings = handler.getCurrent()["settings"];
+
+	{
+		auto guard = handler.enterStruct("customObjects");
+		objectConfig.serializeJson(handler, objects);
+	}
+	serializeMonsterJoining(handler, monsterJoining);
 
 	{
 		auto connectionsData = handler.enterArray("connections");
@@ -970,7 +1061,7 @@ void CRmgTemplate::serializeJson(JsonSerializeFormat & handler)
 			for(auto & idAndZone : zones)
 			{
 				auto guard = handler.enterStruct(encodeZoneId(idAndZone.first));
-				idAndZone.second->serializeJson(handler);
+				idAndZone.second->serializeJson(handler, objects);
 			}
 		}
 		else
@@ -980,7 +1071,7 @@ void CRmgTemplate::serializeJson(JsonSerializeFormat & handler)
 				auto guard = handler.enterStruct(idAndZone.first);
 				auto zone = std::make_shared<ZoneOptions>();
 				zone->setId(decodeZoneId(idAndZone.first));
-				zone->serializeJson(handler);
+				zone->serializeJson(handler, objects);
 				zones[zone->getId()] = zone;
 			}
 		}
@@ -992,9 +1083,9 @@ const JsonNode & CRmgTemplate::getMapSettings() const
 	return *mapSettings;
 }
 
-template<typename T>
+template<typename T, typename Getter>
 T CRmgTemplate::inheritZoneProperty(std::shared_ptr<rmg::ZoneOptions> zone, 
-									T (rmg::ZoneOptions::*getter)() const,
+									Getter getter,
 									void (rmg::ZoneOptions::*setter)(const T&),
 									TRmgTemplateZoneId (rmg::ZoneOptions::*inheritFrom)() const,
 									const std::string& propertyString,
@@ -1002,7 +1093,7 @@ T CRmgTemplate::inheritZoneProperty(std::shared_ptr<rmg::ZoneOptions> zone,
 {
 	if (iteration >= 50)
 	{
-		logGlobal->error("Infinite recursion for %s detected in template %s", propertyString, name);
+		logRmg->error("Infinite recursion for %s detected in template %s", propertyString, name);
 		return T();
 	}
 	
@@ -1014,20 +1105,34 @@ T CRmgTemplate::inheritZoneProperty(std::shared_ptr<rmg::ZoneOptions> zone,
 		((*zone).*setter)(inheritedValue);
 	}
 	
-	return ((*zone).*getter)();
+	return std::invoke(getter, *zone);
 }
 
-void CRmgTemplate::afterLoad()
+void CRmgTemplate::afterLoad(const GameLibrary & library)
 {
+	for(auto & idAndZone : zones)
+	{
+		auto zone = idAndZone.second;
+		zone->setCustomObjects(ObjectConfig::merge(objectConfig, zone->getCustomObjects()));
+
+		auto joining = rmg::MonsterJoiningOptions::merge(monsterJoining, zone->getMonsterJoining());
+		if(joining.character == CGCreature::Character::CUSTOM && !joining.aggression)
+		{
+			logMod->error("Template '%s' zone %d: monsterJoining character is custom but aggression is not set", id, zone->getId());
+			joining.character.reset();
+		}
+		zone->setMonsterJoining(joining);
+	}
+
 	for(auto & idAndZone : zones)
 	{
 		auto zone = idAndZone.second;
 
 		// Inherit properties recursively
-		inheritTownProperties(zone);
+		inheritTownProperties(library, zone);
 
 		inheritZoneProperty(zone, 
-							&rmg::ZoneOptions::getTerrainTypes, 
+							[&library](const rmg::ZoneOptions & options){ return options.getTerrainTypes(library); },
 							&rmg::ZoneOptions::setTerrainTypes, 
 							&rmg::ZoneOptions::getTerrainTypeLikeZone,
 							"terrain types");
@@ -1054,7 +1159,7 @@ void CRmgTemplate::afterLoad()
 		auto monsterTypes = zone->getMonsterTypes();
 		if (monsterTypes.empty())
 		{
-			zone->setMonsterTypes(LIBRARY->townh->getAllowedFactions(false));
+			zone->setMonsterTypes(library.townh->getAllowedFactions(false));
 		}
 	}
 
@@ -1079,11 +1184,11 @@ void CRmgTemplate::afterLoad()
 	allowedWaterContent.erase(EWaterContent::RANDOM);
 }
 
-void CRmgTemplate::inheritTownProperties(std::shared_ptr<rmg::ZoneOptions> zone, uint32_t iteration)
+void CRmgTemplate::inheritTownProperties(const GameLibrary & library, std::shared_ptr<rmg::ZoneOptions> zone, uint32_t iteration)
 {
 	if (iteration >= 50)
 	{
-		logGlobal->error("Infinite recursion for town properties detected in template %s", name);
+		logRmg->error("Infinite recursion for town properties detected in template %s", name);
 		return;
 	}
 
@@ -1092,14 +1197,14 @@ void CRmgTemplate::inheritTownProperties(std::shared_ptr<rmg::ZoneOptions> zone,
 		const auto otherZone = zones.at(zone->getTownsLikeZone());
 		
 		// Recursively inherit from the source zone first
-		inheritTownProperties(otherZone, iteration + 1);
+		inheritTownProperties(library, otherZone, iteration + 1);
 
 		// Now copy all town-related properties from the source zone
 		zone->setPlayerTowns(otherZone->getPlayerTowns());
 		zone->setNeutralTowns(otherZone->getNeutralTowns());
 		zone->setMatchTerrainToTown(otherZone->isMatchTerrainToTown());
 		zone->setTownHints(otherZone->getTownHints());
-		zone->setTownTypes(otherZone->getTownTypes());
+		zone->setTownTypes(otherZone->getTownTypes(library));
 		zone->setBannedTownTypes(otherZone->getBannedTownTypes());
 	}
 }
@@ -1171,19 +1276,4 @@ void CRmgTemplate::serializePlayers(JsonSerializeFormat & handler, CPlayerCountR
 
 	if(!handler.saving)
 		value.fromString(encodedValue);
-}
-
-const std::vector<CompoundMapObjectID> & ZoneOptions::getBannedObjects() const
-{
-	return objectConfig.getBannedObjects();
-}
-
-const std::vector<ObjectConfig::EObjectCategory> & ZoneOptions::getBannedObjectCategories() const
-{
-	return objectConfig.getBannedObjectCategories();
-}
-
-const std::vector<ObjectInfo> & ZoneOptions::getConfiguredObjects() const
-{
-	return objectConfig.getConfiguredObjects();
 }

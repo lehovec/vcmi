@@ -52,13 +52,12 @@ public:
 	void localInit(BattleInfo * battleInfo);
 	std::string getName() const; //plural or singular
 
-	bool canBeHealed() const; //for first aid tent - only harmed stacks that are not war machines
 	bool isOnNativeTerrain() const;
 	TerrainId getCurrentTerrain() const;
 
 	int32_t unitLevel() const override;
 	si32 magicResistance() const override; //include aura of resistance
-	std::vector<SpellID> activeSpells() const; //returns vector of active spell IDs sorted by time of cast
+	std::vector<SpellWithMasteryID> activeSpells() const; //returns vector of active spell IDs sorted by time of cast
 	const CGHeroInstance * getMyHero() const; //if stack belongs to hero (directly or was by him summoned) returns hero, nullptr otherwise
 
 	void prepareAttacked(BattleStackAttacked & bsa, vstd::RNG & rand) const; //requires bsa.damageAmount filled
