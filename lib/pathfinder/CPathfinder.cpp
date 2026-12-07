@@ -286,7 +286,7 @@ TeleporterTilesVector CPathfinderHelper::getTeleportExits(const PathNodeInfo & s
 	{
 		auto * town = dynamic_cast<const CGTownInstance *>(source.nodeObject);
 		assert(town);
-		if (town && town->getFactionID() == FactionID::INFERNO)
+		if (town && town->hasBuilt(BuildingSubID::CASTLE_GATE))
 		{
 			/// TODO: Find way to reuse CPlayerSpecificInfoCallback::getTownsInfo
 			/// This may be handy if we allow to use teleportation to friendly towns
@@ -472,9 +472,9 @@ bool CPathfinderHelper::addTeleportWhirlpool(const CGWhirlpool * obj) const
 	return options.useTeleportWhirlpool && (whirlpoolProtection || options.forceUseTeleportWhirlpool) && obj;
 }
 
-int CPathfinderHelper::movementPointsAfterEmbark(int movement, int basicCost, bool disembark) const
+int CPathfinderHelper::movementPointsAfterEmbark(int movement, int basicCost, EPathfindingLayer sourceLayer, EPathfindingLayer destinationLayer) const
 {
-	return hero->movementPointsAfterEmbark(movement, basicCost, disembark, getTurnInfo());
+	return hero->movementPointsAfterEmbark(movement, basicCost, sourceLayer, destinationLayer, getTurnInfo());
 }
 
 bool CPathfinderHelper::passOneTurnLimitCheck(const PathNodeInfo & source) const

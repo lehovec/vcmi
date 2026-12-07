@@ -229,6 +229,7 @@ public:
 	static bool isTeleport(const CGObjectInstance * dst);
 	static bool isConnected(const CGTeleport * src, const CGTeleport * dst);
 	static bool isConnected(const CGObjectInstance * src, const CGObjectInstance * dst);
+	/// Creates the channel of this teleport if missing and registers it as entrance / exit, unless it has no visitable tile
 	static void addToChannel(std::map<TeleportChannelID, std::shared_ptr<TeleportChannel> > &channelsList, const CGTeleport * obj);
 	/// Warns if the map places this teleport with a template that has no visitable tile, which heroes can neither enter nor leave
 	void warnIfNotVisitable() const;
@@ -274,6 +275,10 @@ public:
 
 	static void postInit(IGameInfoCallback * cb);
 
+	/// Partner index for each gate position, -1 for an unpaired gate, by the rule postInit applies.
+	/// Positions must be sorted by int3 order.
+	DLL_LINKAGE static std::vector<int> pairByPosition(const std::vector<int3> & sortedPositions);
+
 	/// no-op: gates are paired by postInit() above instead
 	void assignTeleportChannel() override {}
 
@@ -316,6 +321,32 @@ public:
 	}
 };
 
+struct BoatAnimationRange
+{
+	// Half-open frame range [first, last).
+	size_t first = 0;
+	size_t last = 0;
+
+	bool valid() const
+	{
+		return first < last;
+	}
+};
+
+struct BoatMovementAnimation
+{
+	BoatAnimationRange low;
+	BoatAnimationRange ascending;
+	BoatAnimationRange high;
+	BoatAnimationRange descending;
+	int32_t verticalOffset = 0;
+
+	bool valid() const
+	{
+		return low.valid() && ascending.valid() && high.valid() && descending.valid();
+	}
+};
+
 class DLL_LINKAGE CGBoat : public CGObjectInstance, public CBonusSystemNode
 {
 	ObjectInstanceID boardedHeroID;
@@ -340,6 +371,8 @@ public:
 	void setBoardedHero(const CGHeroInstance * hero);
 	const CGHeroInstance * getBoardedHero() const;
 	ObjectInstanceID getLastHeroID() const { return lastHeroID; }
+	const BoatMovementAnimation & getMovementAnimation() const;
+	AudioPath getMovementSound() const;
 
 	template <typename Handler> void serialize(Handler &h)
 	{
@@ -380,7 +413,10 @@ protected:
 public:
 	using CGObjectInstance::CGObjectInstance;
 	EPathfindingLayer getBoatLayer() const override;
-	void getBoatCost(ResourceSet & cost) const override;
+	std::string getShipyardDialogTitleTextID() const override;
+	std::string getShipyardBuildButtonTooltipTextID() const override;
+	std::string getShipyardCancelButtonTooltipTextID() const override;
+	AnimationPath getKingdomOverviewImage() const override;
 	template<typename Handler> void serialize(Handler & h)
 	{
 		h & static_cast<CGObjectInstance&>(*this);

@@ -1086,6 +1086,7 @@ bool CGameHandler::moveHero(ObjectInstanceID hid, int3 dst, EMovementMode moveme
 	tmh.id = hid;
 	tmh.start = h->pos;
 	tmh.end = dst;
+	tmh.layer = layer;
 	tmh.result = TryMoveHero::FAILED;
 	tmh.movePoints = h->movementPointsRemaining();
 
@@ -1155,6 +1156,10 @@ bool CGameHandler::moveHero(ObjectInstanceID hid, int3 dst, EMovementMode moveme
 		//hole is neither visitable nor blocking, so check for it explicitly
 		if(pathfinderHelper->isTileBlockedByHole(hmpos))
 			return complainRet("Cannot disembark hero, tile contains a hole!");
+
+		// without LAND layer this is not a disembark, and the boat would end up on land with hero aboard
+		if(movementMode == EMovementMode::STANDARD && !disembarking)
+			return complainRet("Cannot move boat onto land, disembarking requires land movement layer!");
 	}
 
 	if(!h->pos.areNeighbours(dst) && movementMode == EMovementMode::STANDARD)
@@ -1256,14 +1261,17 @@ bool CGameHandler::moveHero(ObjectInstanceID hid, int3 dst, EMovementMode moveme
 
 	if (!transit && embarking)
 	{
-		tmh.movePoints = h->movementPointsAfterEmbark(h->movementPointsRemaining(), cost, false, ti);
+		const auto * boat = dynamic_cast<const CGBoat *>(objectToVisit);
+		if(!boat)
+			return false;
+		tmh.movePoints = h->movementPointsAfterEmbark(h->movementPointsRemaining(), cost, EPathfindingLayer::LAND, boat->layer, ti);
 		return doMove(TryMoveHero::EMBARK, IGNORE_GUARDS, DONT_VISIT_DEST, LEAVING_TILE);
 		// In H3 embark ignore guards
 	}
 
 	if (disembarking)
 	{
-		tmh.movePoints = h->movementPointsAfterEmbark(h->movementPointsRemaining(), cost, true, ti);
+		tmh.movePoints = h->movementPointsAfterEmbark(h->movementPointsRemaining(), cost, h->getBoat()->layer, EPathfindingLayer::LAND, ti);
 		return doMove(TryMoveHero::DISEMBARK, CHECK_FOR_GUARDS, VISIT_DEST, LEAVING_TILE);
 	}
 
@@ -1334,9 +1342,6 @@ bool CGameHandler::teleportHero(ObjectInstanceID hid, ObjectInstanceID dstid, ui
 
 	|| ((!from || !from->hasBuilt(BuildingSubID::CASTLE_GATE))
 		&& complain("Hero must be in town with Castle gate for teleporting"))
-
-	|| (from->getFactionID() != t->getFactionID()
-		&& complain("Source town and destination town should belong to the same faction"))
 
 	|| (!t->hasBuilt(BuildingSubID::CASTLE_GATE)
 		&& complain("Cannot teleport hero to town without Castle gate in it")))
@@ -2821,9 +2826,7 @@ bool CGameHandler::visitTownBuilding(ObjectInstanceID tid, BuildingID bid, Playe
 	if(!t->hasBuilt(bid))
 		return false;
 
-	// rewardable buildings interact only with visiting hero, everything else, e.g. bank, is owner-only
-	const bool alliedVisit = t->getVisitingHero() && t->getVisitingHero()->getOwner() == player && t->rewardableBuildings.count(bid);
-	if(t->getOwner() != player && !alliedVisit)
+	if(!t->canBeVisitedBy(player, bid))
 	{
 		complain("Can't visit building in town of another player!");
 		return false;
@@ -4776,8 +4779,10 @@ bool CGameHandler::isBlockedByActivities(const CPackForServer *pack, PlayerColor
 	if (activity && activity->blocksPack(pack))
 	{
 		complain(boost::str(boost::format(
-			"\r\n| Player \"%s\" has to answer activities before attempting any further actions.\r\n| Top Activity: \"%s\"\r\n")
+			"\r\n| Player \"%s\" has to answer activities before attempting any further actions.\r\n| Request: %s with id %d\r\n| Top Activity: \"%s\"\r\n")
 			% boost::to_upper_copy<std::string>(player.toString())
+			% typeid(*pack).name()
+			% pack->requestID
 			% activity->toString()
 		));
 		return true;

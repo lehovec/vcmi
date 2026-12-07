@@ -328,4 +328,5 @@ void registerTypes(Serializer &s)
 	s.template registerType<PackRepeatedOnRejoin>(281);
 	s.template registerType<BattleResumed>(282);
 	s.template registerType<LobbyRejoinGame>(283);
+	s.template registerType<LobbyReloadMods>(284);
 }

@@ -1208,9 +1208,7 @@ void GameStatePackVisitor::visitSetAvailableArtifacts(SetAvailableArtifacts & pa
 	if(pack.id != ObjectInstanceID::NONE)
 	{
 		if(auto * bm = dynamic_cast<CGBlackMarket *>(gs.getObjInstance(pack.id)))
-		{
 			bm->artifacts = pack.arts;
-		}
 		else
 		{
 			logNetwork->error("Wrong black market id!");
@@ -1370,7 +1368,10 @@ void GameStatePackVisitor::visitHeroLevelUp(HeroLevelUp & pack)
 {
 	auto * hero = gs.getHero(pack.heroId);
 	assert(hero);
+	// bonuses the hero hands on to other nodes are computed from its level when attached, as on owner change
+	hero->detachFromBonusSystem(gs);
 	hero->levelUp();
+	hero->attachToBonusSystem(gs);
 }
 
 void GameStatePackVisitor::visitCommanderLevelUp(CommanderLevelUp & pack)

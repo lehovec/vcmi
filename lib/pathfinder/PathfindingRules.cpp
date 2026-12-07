@@ -16,6 +16,7 @@
 #include "PathfinderOptions.h"
 
 #include "../mapObjects/CGHeroInstance.h"
+#include "../mapObjects/CGTownInstance.h"
 #include "../mapObjects/MiscObjects.h"
 #include "../mapObjects/Quest.h"
 #include "../mapping/TerrainTile.h"
@@ -54,12 +55,20 @@ void MovementCostRule::process(
 
 	if(destination.action == EPathNodeAction::EMBARK || destination.action == EPathNodeAction::DISEMBARK)
 	{
-		// FREE_SHIP_BOARDING bonus only remove additional penalty
-		// land <-> sail transition still cost movement points as normal movement
+		// Free boarding bonuses only remove additional penalty.
+		// Layer transition still costs movement points as normal movement.
 
-		const int movementPointsAfterEmbark = pathfinderHelper->movementPointsAfterEmbark(destMovePointsLeft, moveCostPoints, (destination.action == EPathNodeAction::DISEMBARK));
+		EPathfindingLayer destinationLayer = destination.node->layer;
+		if(destination.action == EPathNodeAction::EMBARK)
+		{
+			const auto * boat = dynamic_cast<const CGBoat *>(destination.nodeObject);
+			if(boat)
+				destinationLayer = boat->layer;
+		}
 
-		const int destinationLayerMaxMovePoints = pathfinderHelper->getMaxMovePoints(destination.node->layer);
+		const int movementPointsAfterEmbark = pathfinderHelper->movementPointsAfterEmbark(destMovePointsLeft, moveCostPoints, source.node->layer, destinationLayer);
+
+		const int destinationLayerMaxMovePoints = pathfinderHelper->getMaxMovePoints(destinationLayer);
 		const float costBeforeConversion = static_cast<float>(destMovePointsLeft) / sourceLayerMaxMovePoints;
 		const float costAfterConversion = static_cast<float>(movementPointsAfterEmbark) / destinationLayerMaxMovePoints;
 		const float costDelta = costBeforeConversion - costAfterConversion;
@@ -250,6 +259,14 @@ PathfinderBlockingRule::BlockingReason MovementAfterDestinationRule::getBlocking
 			|| destination.nodeObject->ID == Obj::GARRISON2)
 		{
 			/// Transit via unguarded garrisons is always possible
+			return BlockingReason::NONE;
+		}
+		else if(const auto * town = dynamic_cast<const CGTownInstance *>(destination.nodeObject);
+			town && pathfinderHelper->options.useCastleGate
+			&& destination.objectRelations != PlayerRelations::ENEMIES
+			&& town->hasBuilt(BuildingSubID::CASTLE_GATE))
+		{
+			/// Hero that entered a town can continue through its castle gate
 			return BlockingReason::NONE;
 		}
 		else if(const auto * source = destination.nodeObject->asQuestSource();

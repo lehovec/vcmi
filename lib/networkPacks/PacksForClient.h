@@ -742,6 +742,8 @@ struct DLL_LINKAGE TryMoveHero : public CPackForClient
 	int3 start;
 	/// Hero anchor position to which hero moves
 	int3 end;
+	/// Pathfinding layer used for this movement step
+	EPathfindingLayer layer = EPathfindingLayer::AUTO;
 	/// Tiles that were revealed by this move
 	FowTilesType fowRevealed;
 	/// If hero moves on guarded tile, this field will be set to visitable pos of attacked wandering monster
@@ -760,6 +762,7 @@ struct DLL_LINKAGE TryMoveHero : public CPackForClient
 		h & result;
 		h & start;
 		h & end;
+		h & layer;
 		h & movePoints;
 		h & fowRevealed;
 		h & attackedFrom;

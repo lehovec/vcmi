@@ -585,7 +585,7 @@ void MapViewController::onAfterHeroTeleported(const CGHeroInstance * obj, const 
 	}
 }
 
-void MapViewController::onHeroMoved(const CGHeroInstance * obj, const int3 & from, const int3 & dest)
+void MapViewController::onHeroMoved(const CGHeroInstance * obj, const int3 & from, const int3 & dest, const EPathfindingLayer & layer)
 {
 	assert(!hasOngoingAnimations());
 
@@ -596,6 +596,13 @@ void MapViewController::onHeroMoved(const CGHeroInstance * obj, const int3 & fro
 	const CGObjectInstance * movingObject = obj;
 	if(obj->inBoat())
 		movingObject = obj->getBoat();
+
+	EPathfindingLayer layerFrom = EPathfindingLayer::AUTO;
+	if(const auto * boat = dynamic_cast<const CGBoat *>(movingObject); boat && boat->layer == EPathfindingLayer::AVIATE)
+	{
+		layerFrom = movementLayers.contains(boat->id) ? movementLayers.at(boat->id) : EPathfindingLayer::AVIATE;
+		movementLayers[boat->id] = layer;
+	}
 
 	removeObject(movingObject);
 
@@ -618,11 +625,17 @@ void MapViewController::onHeroMoved(const CGHeroInstance * obj, const int3 & fro
 		adventureContext = movementContext;
 		context = movementContext;
 
-		state->addMovingObject(movingObject, from, dest);
+		int verticalOffset = 0;
+		if(const auto * boat = dynamic_cast<const CGBoat *>(movingObject); boat && boat->layer == EPathfindingLayer::AVIATE)
+			verticalOffset = boat->getMovementAnimation().verticalOffset;
+
+		state->addMovingObject(movingObject, from, dest, verticalOffset);
 
 		movementContext->target = movingObject->id;
 		movementContext->tileFrom = from;
 		movementContext->tileDest = dest;
+		movementContext->layerFrom = layerFrom;
+		movementContext->layerDest = layer;
 		movementContext->progress = 0.0;
 	}
 	else // instant movement
