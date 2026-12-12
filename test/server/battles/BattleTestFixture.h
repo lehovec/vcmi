@@ -58,6 +58,7 @@ public:
 	bool hasBothPlayersAtSameConnection(PlayerColor, PlayerColor) const override { return true; }
 	bool isPlayerConnected(PlayerColor) const override { return true; }
 	void sendPack(CPackForClient &, GameConnectionID) override {}
+	bool canSaveGame() const override { return false; }
 	void applyPack(CPackForClient & pack) override;
 
 	/// Casts of one spell, in the order they happened.
