@@ -329,4 +329,7 @@ void registerTypes(Serializer &s)
 	s.template registerType<BattleResumed>(282);
 	s.template registerType<LobbyRejoinGame>(283);
 	s.template registerType<LobbyReloadMods>(284);
+	s.template registerType<LobbyQueryRejoin>(285);
+	s.template registerType<LobbyRejoinOffer>(286);
+	s.template registerType<LobbyKickPlayer>(287);
 }

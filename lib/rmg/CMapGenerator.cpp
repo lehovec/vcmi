@@ -502,6 +502,9 @@ void CMapGenerator::addHeaderInfo()
 
 	for (const auto & hero : mapGenOptions.getMapTemplate()->getEnabledHeroes())
 		m.allowedHeroes.insert(hero);
+
+	// bans of game settings, e.g. of a mod, win over the template, so that no treasure of the map has them
+	m.banEntitiesOfSettings(m.getSettings());
 }
 
 int CMapGenerator::nextUsableMonolithIndex(int & index, const std::vector<MapObjectID> & objectIds)

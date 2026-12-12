@@ -11,6 +11,7 @@
 
 #include "../../lib/battle/BattleSide.h"
 #include "../../lib/battle/BattleUnitTurnReason.h"
+#include "../../lib/constants/EntityIdentifiers.h"
 
 class CStack;
 class BattleHex;
@@ -31,6 +32,17 @@ class BattleFlowProcessor : boost::noncopyable
 {
 	BattleProcessor * owner;
 	CGameHandler * gameHandler;
+
+	/// Who has already moved in a battle, to notify the attacked player when the battle first waits for them
+	struct FirstMoves
+	{
+		bool attacker = false;
+		bool defender = false;
+	};
+	std::map<BattleID, FirstMoves> firstMoves;
+
+	/// Battle waits for a move of the player, after a tactics phase starts or a unit becomes active
+	void onPlayerToMove(const CBattleInfoCallback & battle, PlayerColor player);
 
 	const CStack * getNextStack(const CBattleInfoCallback & battle);
 
@@ -58,6 +70,7 @@ public:
 
 	void onBattleStarted(const CBattleInfoCallback & battle);
 	void onTacticsEnded(const CBattleInfoCallback & battle);
+	void onBattleEnded(const BattleID & battleID);
 	/// Activates the next unit. Valid is false for an action that the server refused and replaced with a turn skip
 	void onActionMade(const CBattleInfoCallback & battle, const BattleAction & ba, bool valid);
 };

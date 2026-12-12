@@ -63,6 +63,7 @@ set(vcmiservercommon_HEADERS
 		CreatureValueEstimator.h
 		GlobalLobbyProcessor.h
 		HumanTurnStart.h
+		ServerStatus.h
 		IGameServer.h
 		IServerLibraryReloader.h
 		ServerLibraryReloader.h

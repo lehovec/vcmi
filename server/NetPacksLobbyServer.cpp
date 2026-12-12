@@ -110,6 +110,35 @@ void ApplyOnServerAfterAnnounceNetPackVisitor::visitLobbyQueryState(LobbyQuerySt
 	// Do nothing - query response is sent directly, no broadcast needed
 }
 
+void ClientPermissionsCheckerNetPackVisitor::visitLobbyQueryRejoin(LobbyQueryRejoin & pack)
+{
+	// asked before joining, like LobbyQueryState
+	result = true;
+}
+
+void ApplyOnServerNetPackVisitor::visitLobbyQueryRejoin(LobbyQueryRejoin & pack)
+{
+	LobbyRejoinOffer offer;
+	offer.players = srv.rejoinOffer(pack);
+	connection->sendPack(offer);
+	result = false;
+}
+
+void ClientPermissionsCheckerNetPackVisitor::visitLobbyKickPlayer(LobbyKickPlayer & pack)
+{
+	// only the host kicks, and only in the lobby: a player of a game in progress keeps the seat
+	result = srv.getState() == EServerState::LOBBY
+		&& srv.isClientHost(connection->connectionID)
+		&& vstd::contains(srv.playerNames, pack.playerId)
+		&& srv.playerNames.at(pack.playerId).connection != connection->connectionID;
+}
+
+void ApplyOnServerNetPackVisitor::visitLobbyKickPlayer(LobbyKickPlayer & pack)
+{
+	srv.kickPlayer(pack.playerId);
+	result = false;
+}
+
 void ClientPermissionsCheckerNetPackVisitor::visitLobbyQuickLoadGame(LobbyQuickLoadGame & pack)
 {
 	// only host can load quicksave

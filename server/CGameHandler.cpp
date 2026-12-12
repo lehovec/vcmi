@@ -469,7 +469,8 @@ bool CGameHandler::fillRejoinGamestate(LobbyRejoinGame & pack)
 		return false;
 	}
 
-	pack.gamestate = chapters.back().gamestateSnapshot;
+	// the server keeps snapshots compressed, the client loads them as plain gamestate
+	pack.gamestate = chapters.back().decompressSnapshot();
 	pack.packsSinceGamestate = chapters.back().packs;
 	return true;
 }
@@ -502,10 +503,28 @@ void CGameHandler::autosaveBeforeHumanTurn()
 
 void CGameHandler::notifyHumanTurnStart(PlayerColor player)
 {
+	humanTurnStarted[player] = clock();
+	waitingPlayers.erase(player);
+	notifyHuman(player, HumanTurnStart::Event::TURN, {});
+}
+
+void CGameHandler::notifyHumanOfBattle(PlayerColor player, HumanTurnStart::Event event, PlayerColor attacker)
+{
+	if(!player.isValidPlayer() || !gameInfo().getPlayerState(player)->isHuman())
+		return;
+
+	const auto * attackerSettings = attacker.isValidPlayer() ? gameInfo().getPlayerSettings(attacker) : nullptr;
+	notifyHuman(player, event, attackerSettings && !attackerSettings->name.empty() ? attackerSettings->name : attacker.toString());
+}
+
+void CGameHandler::notifyHuman(PlayerColor player, HumanTurnStart::Event event, const std::string & opponent)
+{
 	if(!humanTurnStartListener)
 		return;
 
 	HumanTurnStart turnStart;
+	turnStart.event = event;
+	turnStart.opponent = opponent;
 	turnStart.player = player;
 	turnStart.name = gameInfo().getPlayerSettings(player)->name;
 	turnStart.day = gameState().day;
@@ -963,6 +982,113 @@ void CGameHandler::start(bool resume)
 void CGameHandler::tick(int millisecondsPassed)
 {
 	turnTimerHandler->update(millisecondsPassed);
+
+	msSinceStatusUpdate += millisecondsPassed;
+	if(msSinceStatusUpdate >= statusIntervalMs)
+	{
+		msSinceStatusUpdate = 0;
+		updateWaitingPlayers();
+	}
+}
+
+void CGameHandler::updateWaitingPlayers()
+{
+	const auto now = clock();
+
+	// in a battle the game waits for whoever must move, not for the player whose turn it is
+	std::map<PlayerColor, ServerStatus::Wait> waits;
+	for(const auto & battle : gameState().currentBattles)
+	{
+		PlayerColor mustAct;
+		if(battle->battleGetTacticDist() > 0)
+			mustAct = battle->sideToPlayer(battle->battleGetTacticsSide());
+		else if(const auto * unit = battle->battleActiveUnit())
+			mustAct = battle->battleGetOwner(unit);
+		if(mustAct.isValidPlayer())
+			waits[mustAct] = ServerStatus::Wait::BATTLE;
+	}
+	for(const auto & [color, state] : gameState().players)
+	{
+		if(state.status == EPlayerStatus::INGAME && turnOrder->isPlayerMakingTurn(color) && gameState().getBattle(color) == nullptr && !vstd::contains(waits, color))
+			waits[color] = ServerStatus::Wait::TURN;
+	}
+	std::erase_if(waits, [this](const auto & wait)
+	{
+		const auto * state = gameInfo().tryGetPlayerState(wait.first);
+		return !state || !state->isHuman();
+	});
+
+	std::erase_if(waitingPlayers, [&waits](const auto & waiting)
+	{
+		return !vstd::contains(waits, waiting.first) || waits.at(waiting.first) != waiting.second.wait;
+	});
+	for(const auto & [player, wait] : waits)
+	{
+		if(vstd::contains(waitingPlayers, player))
+			continue;
+
+		WaitingPlayer waiting;
+		waiting.wait = wait;
+		waiting.since = wait == ServerStatus::Wait::TURN && vstd::contains(humanTurnStarted, player) ? humanTurnStarted.at(player) : now;
+		waiting.reminded = waiting.since;
+		waitingPlayers[player] = waiting;
+	}
+
+	if(turnReminderInterval > std::chrono::seconds::zero())
+	{
+		for(auto & [player, waiting] : waitingPlayers)
+		{
+			if(now - waiting.reminded < turnReminderInterval)
+				continue;
+
+			waiting.reminded = now;
+			const auto hours = std::chrono::duration_cast<std::chrono::hours>(now - waiting.since).count();
+			notifyHuman(player, HumanTurnStart::Event::REMINDER, std::to_string(hours));
+		}
+	}
+
+	if(!serverStatusListener)
+		return;
+
+	auto status = serverStatus();
+	if(publishedStatus == status)
+		return;
+	publishedStatus = status;
+	serverStatusListener(status);
+}
+
+ServerStatus CGameHandler::serverStatus() const
+{
+	ServerStatus status;
+	status.day = gameState().day;
+
+	for(const auto & [color, state] : gameState().players)
+	{
+		if(!color.isValidPlayer() || state.status != EPlayerStatus::INGAME)
+			continue;
+
+		ServerStatus::Player player;
+		player.color = color;
+		player.name = gameState().getStartInfo()->getIthPlayersSettings(color).name;
+		player.human = state.isHuman();
+		player.online = player.human && isPlayerConnected(color);
+		player.makingTurn = turnOrder->isPlayerMakingTurn(color);
+		if(vstd::contains(waitingPlayers, color))
+		{
+			player.wait = waitingPlayers.at(color).wait;
+			player.waitingSince = std::chrono::system_clock::to_time_t(waitingPlayers.at(color).since);
+		}
+		status.players.push_back(player);
+	}
+
+	for(const auto & battle : gameState().currentBattles)
+	{
+		ServerStatus::Battle entry;
+		entry.attacker = battle->getSide(BattleSide::ATTACKER).color;
+		entry.defender = battle->getSide(BattleSide::DEFENDER).color;
+		status.battles.push_back(entry);
+	}
+	return status;
 }
 
 void CGameHandler::giveSpells(const CGTownInstance *t, const CGHeroInstance *h)

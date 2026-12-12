@@ -689,10 +689,11 @@ void HeroSlots::update()
 
 void HeroSlots::swapArmies()
 {
-	bool allow = true;
+	// a player may look at their towns during the turn of another player, but the server rejects any change then
+	bool allow = GAME->interface()->makingTurn;
 
 	//moving hero out of town - check if it is allowed
-	if (town->getGarrisonHero())
+	if (allow && town->getGarrisonHero())
 	{
 		if (!town->getVisitingHero() && GAME->interface()->cb->howManyHeroes(false) >= GAME->interface()->cb->getSettings().getInteger(EGameSettings::HEROES_PER_PLAYER_ON_MAP_CAP))
 		{
@@ -710,7 +711,7 @@ void HeroSlots::swapArmies()
 		}
 	}
 
-	if(!town->getGarrisonHero() && town->getVisitingHero()) //visiting => garrison, merge armies: town army => hero army
+	if(allow && !town->getGarrisonHero() && town->getVisitingHero()) //visiting => garrison, merge armies: town army => hero army
 	{
 		if(!town->getVisitingHero()->canBeMergedWith(*town))
 		{

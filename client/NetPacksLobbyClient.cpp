@@ -402,6 +402,18 @@ void ApplyOnLobbyScreenNetPackVisitor::visitLobbyShowMessage(LobbyShowMessage & 
 	handler.showServerError(pack.message.toString(&GAME->translator()));
 }
 
+void ApplyOnLobbyScreenNetPackVisitor::visitLobbyKickPlayer(LobbyKickPlayer & pack)
+{
+	// the host removed the last player of this client, the seat is free for someone else
+	if(handler.getState() == EClientState::DISCONNECTING)
+		return;
+
+	handler.sendClientDisconnecting();
+	if(lobby)
+		lobby->close();
+	handler.showServerError(LIBRARY->generaltexth->translate("vcmi.lobby.kicked"));
+}
+
 void ApplyOnLobbyScreenNetPackVisitor::visitLobbySetBattleOnlyModeStartInfo(LobbySetBattleOnlyModeStartInfo & pack)
 {
 	if(lobby && lobby->tabBattleOnlyMode)

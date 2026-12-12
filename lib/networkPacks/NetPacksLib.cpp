@@ -846,6 +846,21 @@ void LobbyModsCheck::visitTyped(ICPackVisitor & visitor)
 	visitor.visitLobbyModsCheck(*this);
 }
 
+void LobbyQueryRejoin::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbyQueryRejoin(*this);
+}
+
+void LobbyRejoinOffer::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbyRejoinOffer(*this);
+}
+
+void LobbyKickPlayer::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbyKickPlayer(*this);
+}
+
 void LobbyUpdateState::visitTyped(ICPackVisitor & visitor)
 {
 	visitor.visitLobbyUpdateState(*this);

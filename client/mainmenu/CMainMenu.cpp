@@ -14,6 +14,7 @@
 #include "CCampaignScreen.h"
 #include "CHighScoreScreen.h"
 #include "CreditsScreen.h"
+#include "QuickConnect.h"
 
 #include "../lobby/CBonusSelection.h"
 #include "../lobby/CSelectionBase.h"
@@ -428,6 +429,7 @@ void CMainMenu::makeActiveInterface()
 	ENGINE->windows().pushWindow(GAME->mainmenu());
 	ENGINE->windows().pushWindow(menu);
 	menu->switchToTab(menu->getActiveTab());
+	QuickConnect::start();
 }
 
 void CMainMenu::openLobby(ESelectionScreen screenType, bool host, const std::vector<std::string> & names, ELoadMode loadMode, bool battleMode, bool hotseatMode, std::string server, ui16 port)
@@ -438,6 +440,13 @@ void CMainMenu::openLobby(ESelectionScreen screenType, bool host, const std::vec
 	GAME->server().battleMode = battleMode;
 
 	ENGINE->windows().createAndPushWindow<CSimpleJoinScreen>(host, server, port);
+}
+
+void CMainMenu::rejoinGame(const std::string & server, ui16 port, const std::vector<std::string> & names)
+{
+	GAME->server().resetStateForLobby(EStartMode::NEW_GAME, ESelectionScreen::newGame, EServerMode::LOCAL, names);
+	GAME->server().loadMode = ELoadMode::MULTI;
+	ENGINE->windows().createAndPushWindow<CSimpleJoinScreen>(false, server, port, false);
 }
 
 void CMainMenu::openCampaignLobby(const std::string & campaignFileName, const std::string & campaignSet)
@@ -728,7 +737,8 @@ void CMultiPlayers::enterSelectionScreen()
 	CMainMenu::openLobby(screenType, host, playerNames, loadMode, false, hotseat);
 }
 
-CSimpleJoinScreen::CSimpleJoinScreen(bool host, const std::string & server, ui16 port)
+CSimpleJoinScreen::CSimpleJoinScreen(bool host, const std::string & server, ui16 port, bool preview)
+	: preview(preview)
 {
 	OBJECT_CONSTRUCTION;
 	// a server process may fail to start, then only the cancel button of the window ends the connection attempts
@@ -813,6 +823,10 @@ void CSimpleJoinScreen::startConnection(const std::string & addr, ui16 port)
 	if(addr.empty())
 	{
 		GAME->server().startLocalServerAndConnect(false);
+	}
+	else if(!preview)
+	{
+		GAME->server().connectToServer(addr, port);
 	}
 	else
 	{

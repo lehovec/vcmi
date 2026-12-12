@@ -218,6 +218,9 @@ void CGameState::init(const IMapService * mapService, StartInfo * si, IGameRando
 	}
 	logGlobal->info("Map loaded!");
 
+	// before random objects, heroes and towns are set up: banned entities never come from a random source
+	map->banEntitiesOfSettings(getSettings());
+
 	day = 0;
 
 	logGlobal->debug("Initialization:");

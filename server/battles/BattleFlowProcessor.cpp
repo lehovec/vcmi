@@ -76,6 +76,30 @@ void BattleFlowProcessor::onBattleStarted(const CBattleInfoCallback & battle)
 
 	if (battle.battleGetTacticDist() == 0)
 		onTacticsEnded(battle);
+	else
+		onPlayerToMove(battle, battle.sideToPlayer(battle.battleGetTacticsSide()));
+}
+
+void BattleFlowProcessor::onBattleEnded(const BattleID & battleID)
+{
+	firstMoves.erase(battleID);
+}
+
+void BattleFlowProcessor::onPlayerToMove(const CBattleInfoCallback & battle, PlayerColor player)
+{
+	auto & moves = firstMoves[battle.getBattle()->getBattleID()];
+	const auto attacker = battle.sideToPlayer(BattleSide::ATTACKER);
+
+	if(player != battle.sideToPlayer(BattleSide::DEFENDER))
+	{
+		moves.attacker = true;
+		return;
+	}
+
+	// a battle in which the attacked player moves first only needs the notification of its start
+	if(!moves.defender && moves.attacker)
+		gameHandler->notifyHumanOfBattle(player, HumanTurnStart::Event::BATTLE_MOVE, attacker);
+	moves.defender = true;
 }
 
 void BattleFlowProcessor::castOpeningSpells(const CBattleInfoCallback & battle)
@@ -556,5 +580,8 @@ void BattleFlowProcessor::setActiveStack(const CBattleInfoCallback & battle, con
 	sas.stack = stack->unitId();
 	sas.reason = reason;
 	gameHandler->sendAndApply(sas);
+
+	if(reason != BattleUnitTurnReason::AUTOMATIC_ACTION)
+		onPlayerToMove(battle, battle.battleGetOwner(stack));
 }
 

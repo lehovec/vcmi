@@ -38,6 +38,7 @@
 #include "../lib/modding/ModIncompatibility.h"
 #include "../lib/modding/ModManager.h"
 #include "../lib/modding/ModSnapshot.h"
+#include "../lib/ScopeGuard.h"
 #include "../lib/rmg/CMapGenOptions.h"
 #include "../lib/serializer/CMemorySerializer.h"
 #include "../lib/serializer/GameConnection.h"
@@ -83,20 +84,6 @@ public:
 	{
 	}
 };
-
-namespace
-{
-
-/// Persistent device id that a client puts in front of its uuid, empty for an older client
-std::string deviceIdOf(const std::string & clientUuid)
-{
-	const auto separator = clientUuid.find(LobbyClientConnected::DEVICE_ID_SEPARATOR);
-	if(separator == std::string::npos)
-		return {};
-	return clientUuid.substr(0, separator);
-}
-
-}
 
 CVCMIServer::CVCMIServer(uint16_t port, bool runByClient, std::unique_ptr<IServerLibraryReloader> libraryReloader)
 	: libraryReloader(std::move(libraryReloader))
@@ -171,7 +158,18 @@ void CVCMIServer::onPacketReceived(const std::shared_ptr<INetworkConnection> & c
 	if (c == nullptr)
 		throw std::out_of_range("Unknown connection received in CVCMIServer::findConnection");
 
-	auto pack = c->retrievePack(message);
+	std::unique_ptr<CPack> pack;
+	try
+	{
+		pack = c->retrievePack(message);
+	}
+	catch(const std::exception & e)
+	{
+		// e.g. a pack of a newer client, or bytes of something that is no VCMI client, must not stop the server
+		logNetwork->error("Closing connection %d, failed to read its pack: %s", static_cast<int>(c->connectionID), e.what());
+		connection->close();
+		return;
+	}
 
 	if(isPendingConnection(c) && dynamic_cast<CPackForLobby *>(pack.get()) == nullptr)
 	{
@@ -434,6 +432,9 @@ bool CVCMIServer::prepareToStartGame()
 		if (!info.isControlledByHuman())
 			continue;
 		const auto * ps = newGH->gameInfo().tryGetPlayerState(color);
+		// a resumed autosave keeps the seats of its game, in which a human player may have lost already
+		if (ps && resumingAutosave)
+			continue;
 		if (!ps || ps->checkVanquished())
 		{
 			logGlobal->error("Human player %s has no heroes and no towns! Aborting game start!", color.toString());
@@ -445,6 +446,8 @@ bool CVCMIServer::prepareToStartGame()
 	gh = std::move(newGH);
 	gh->humanTurnStartListener = humanTurnStartListener;
 	gh->notificationSecret = notificationSecret;
+	gh->serverStatusListener = serverStatusListener;
+	gh->turnReminderInterval = turnReminderInterval;
 
 	if(lobbyProcessor)
 		lobbyProcessor->sendGameStarted();
@@ -481,17 +484,17 @@ void CVCMIServer::startGameImmediately()
 
 void CVCMIServer::onDisconnected(const std::shared_ptr<INetworkConnection> & connection, const std::string & errorMessage)
 {
-	logNetwork->error("Network error receiving a pack. Connection has been closed");
-
 	std::shared_ptr<GameConnection> c = findConnection(connection);
 
-	// player may have already disconnected via clientDisconnected call
-	if (c)
-	{
-		LobbyClientDisconnected lcd;
-		lcd.clientId = c->connectionID;
-		handleReceivedPack(c, lcd);
-	}
+	// the player has already left via clientDisconnected, and the error only reports that the server closed the socket
+	if (!c)
+		return;
+
+	// a client that closes the connection without leaving first, such as a lobby preview or a lost network, is no server
+	// error: NetworkServer has logged the reason, clientDisconnected logs who left
+	LobbyClientDisconnected lcd;
+	lcd.clientId = c->connectionID;
+	handleReceivedPack(c, lcd);
 }
 
 void CVCMIServer::handleReceivedPack(std::shared_ptr<GameConnection> connection, CPackForLobby & pack)
@@ -500,6 +503,7 @@ void CVCMIServer::handleReceivedPack(std::shared_ptr<GameConnection> connection,
 	if(isPendingConnection(connection)
 		&& dynamic_cast<LobbyClientConnected *>(&pack) == nullptr
 		&& dynamic_cast<LobbyQueryState *>(&pack) == nullptr
+		&& dynamic_cast<LobbyQueryRejoin *>(&pack) == nullptr
 		&& dynamic_cast<LobbyClientDisconnected *>(&pack) == nullptr)
 	{
 		logNetwork->error("Received lobby pack %s from connection that has not rejoined the game", typeid(pack).name());
@@ -580,7 +584,7 @@ void CVCMIServer::clientConnected(std::shared_ptr<GameConnection> c, const std::
 
 	logNetwork->info("Connection with client %d established. UUID: %s", static_cast<int>(c->connectionID), c->uuid);
 
-	for(auto & name : names)
+	for(auto & name : retakeLobbySeats(c, names, LobbyClientConnected::deviceIdOf(uuid)))
 	{
 		logNetwork->info("Client %d player: %s", static_cast<int>(c->connectionID), name);
 		PlayerConnectionID id = currentPlayerId;
@@ -590,8 +594,8 @@ void CVCMIServer::clientConnected(std::shared_ptr<GameConnection> c, const std::
 		cp.connection = c->connectionID;
 		cp.name = name;
 		playerNames.try_emplace(id, cp);
-		if(!deviceIdOf(uuid).empty())
-			playerDevices[id] = deviceIdOf(uuid);
+		if(!LobbyClientConnected::deviceIdOf(uuid).empty())
+			playerDevices[id] = LobbyClientConnected::deviceIdOf(uuid);
 		logNetwork->info("Player joined lobby: name='%s', playerId=%d, connectionId=%d", name, static_cast<int>(id), static_cast<int>(c->connectionID));
 		MetaString joinMessage;
 		joinMessage.appendTextID("vcmi.lobby.system.playerJoined");
@@ -649,8 +653,11 @@ void CVCMIServer::clientDisconnected(std::shared_ptr<GameConnection> connection)
 	const bool hostLeft = hostClientId == connection->connectionID;
 	const bool gameContinues = gh && getState() == EServerState::GAMEPLAY && gh->hasHumanPlayerInGame();
 
+	// a dedicated server also keeps its lobby, so that players can set up the game at different times
+	const bool lobbyContinues = !wasStartedByClient() && getState() == EServerState::LOBBY;
+
 	// a server started by a client stops together with it, a dedicated server keeps the game going for the players that left
-	if((activeConnections.empty() || hostLeft) && (wasStartedByClient() || !gameContinues))
+	if((activeConnections.empty() || hostLeft) && (wasStartedByClient() || !gameContinues) && !lobbyContinues)
 	{
 		setState(EServerState::SHUTDOWN);
 		return;
@@ -669,15 +676,114 @@ void CVCMIServer::clientDisconnected(std::shared_ptr<GameConnection> connection)
 		return;
 	}
 
-	for(const auto & playerId : disconnectedPlayerIds)
-		playerNames.erase(playerId);
-
-	for(auto & playerInfoEntry : si->playerInfos)
+	// the players keep their seats and colors in the lobby until they join again or the host kicks them.
+	// Settings are locked while the host is away, the client that takes back the seat of the host is the host again
+	if(hostLeft && !disconnectedPlayerIds.empty())
 	{
-		auto & connectedPlayerIDs = playerInfoEntry.second.connectedPlayerIDs;
-		for(const auto & playerId : disconnectedPlayerIds)
-			connectedPlayerIDs.erase(playerId);
+		lobbyHostSeat = disconnectedPlayerIds.front();
+		logNetwork->info("Host left the lobby, it waits until player %d joins again", static_cast<int>(lobbyHostSeat));
 	}
+
+	for(const auto & playerId : disconnectedPlayerIds)
+		playerNames.at(playerId).connection = GameConnectionID::INVALID;
+}
+
+std::vector<std::string> CVCMIServer::retakeLobbySeats(const std::shared_ptr<GameConnection> & connection, const std::vector<std::string> & names, const std::string & deviceId)
+{
+	std::vector<RejoinCandidate> candidates;
+	for(const auto & [playerId, player] : playerNames)
+	{
+		RejoinCandidate candidate;
+		candidate.playerId = playerId;
+		candidate.name = player.name;
+		candidate.online = player.connection != GameConnectionID::INVALID;
+		// a server started by a client stops when its host leaves
+		candidate.replaceable = candidate.online && !(wasStartedByClient() && isClientHost(player.connection));
+		if(vstd::contains(playerDevices, playerId))
+			candidate.deviceId = playerDevices.at(playerId);
+		candidates.push_back(candidate);
+	}
+
+	const auto retaken = chooseRejoinSeats(candidates, names, deviceId);
+
+	// a connection that the client of this device left without closing it, e.g. on a phone that lost its network
+	std::set<GameConnectionID> staleConnectionIds;
+	for(const auto & playerId : retaken)
+	{
+		if(playerNames.at(playerId).connection != GameConnectionID::INVALID)
+			staleConnectionIds.insert(playerNames.at(playerId).connection);
+	}
+	for(const auto & staleId : staleConnectionIds)
+	{
+		const auto stale = std::ranges::find_if(activeConnections, [staleId](const auto & activeConnection)
+		{
+			return activeConnection->connectionID == staleId;
+		});
+		if(stale == activeConnections.end())
+			continue;
+
+		auto staleConnection = *stale;
+		logNetwork->info("Connection %d is replaced by connection %d of the same device", static_cast<int>(staleId), static_cast<int>(connection->connectionID));
+		if(auto networkConnection = staleConnection->getConnection())
+			networkConnection->close();
+		clientDisconnected(staleConnection);
+	}
+
+	std::vector<std::string> remainingNames = names;
+	for(const auto & playerId : retaken)
+	{
+		auto & player = playerNames.at(playerId);
+		player.connection = connection->connectionID;
+		if(!deviceId.empty())
+			playerDevices[playerId] = deviceId;
+		vstd::erase(remainingNames, player.name);
+		logNetwork->info("Player joined lobby again: name='%s', playerId=%d, connectionId=%d", player.name, static_cast<int>(playerId), static_cast<int>(connection->connectionID));
+
+		MetaString joinMessage;
+		joinMessage.appendTextID("vcmi.lobby.system.playerJoined");
+		joinMessage.replaceRawString(player.name);
+		announceTxt(joinMessage);
+
+		if(playerId == lobbyHostSeat)
+		{
+			hostClientId = connection->connectionID;
+			lobbyHostSeat = PlayerConnectionID::INVALID;
+			logNetwork->info("Connection %d took back the seat of the host and is the host again", static_cast<int>(hostClientId));
+		}
+	}
+	return remainingNames;
+}
+
+void CVCMIServer::kickPlayer(PlayerConnectionID playerId)
+{
+	const ClientPlayer player = playerNames.at(playerId);
+	logNetwork->info("Host kicked player from lobby: name='%s', playerId=%d", player.name, static_cast<int>(playerId));
+
+	playerNames.erase(playerId);
+	playerDevices.erase(playerId);
+	for(auto & playerInfo : si->playerInfos)
+		playerInfo.second.connectedPlayerIDs.erase(playerId);
+
+	MetaString message;
+	message.appendTextID("vcmi.lobby.system.playerKicked");
+	message.replaceRawString(player.name);
+	announceTxt(message);
+
+	// the client leaves by itself, so that it can tell the player why. A client of hotseat players keeps the others
+	if(player.connection != GameConnectionID::INVALID && getConnectedPlayerIdsForClient(player.connection).empty())
+	{
+		for(const auto & activeConnection : activeConnections)
+		{
+			if(activeConnection->connectionID != player.connection)
+				continue;
+
+			LobbyKickPlayer kicked;
+			kicked.playerId = playerId;
+			activeConnection->sendPack(kicked);
+		}
+	}
+
+	updateAndPropagateLobbyState();
 }
 
 bool CVCMIServer::resumeNewestAutosave()
@@ -733,7 +839,13 @@ bool CVCMIServer::resumeNewestAutosave()
 	hostClientId = currentClientId;
 	currentClientId = vstd::next(currentClientId, 1);
 
-	if(!prepareToStartGame())
+	bool prepared = false;
+	{
+		resumingAutosave = true;
+		auto resumeEnded = vstd::makeScopeGuard([this]() { resumingAutosave = false; });
+		prepared = prepareToStartGame();
+	}
+	if(!prepared)
 		throw std::runtime_error("Failed to resume the game from " + newestAutosave->getOriginalName());
 
 	startGameImmediately();
@@ -889,6 +1001,18 @@ CVCMIServer::RejoinSeats CVCMIServer::findPlayersToRejoin(const std::vector<std:
 	return result;
 }
 
+std::vector<std::string> CVCMIServer::rejoinOffer(const LobbyQueryRejoin & query) const
+{
+	// a client of another version is offered its seats too, rejoining tells the player to update it, see clientRejoining
+	if(getState() != EServerState::GAMEPLAY)
+		return {};
+
+	std::vector<std::string> names;
+	for(const auto & playerId : findPlayersToRejoin(query.names, LobbyClientConnected::deviceIdOf(query.uuid)).players)
+		names.push_back(playerNames.at(playerId).name);
+	return names;
+}
+
 void CVCMIServer::clientRejoining(std::shared_ptr<GameConnection> connection, LobbyClientConnected & pack)
 {
 	assert(getState() == EServerState::GAMEPLAY);
@@ -903,12 +1027,21 @@ void CVCMIServer::clientRejoining(std::shared_ptr<GameConnection> connection, Lo
 	pack.hostClientId = hostClientId;
 	connection->sendPack(pack);
 
-	const auto seats = findPlayersToRejoin(pack.names, deviceIdOf(pack.uuid));
+	const auto seats = findPlayersToRejoin(pack.names, LobbyClientConnected::deviceIdOf(pack.uuid));
 	const auto & rejoinedPlayerIds = seats.players;
 
 	// the gamestate is sent as written by this server, an older client can not read it
+	if(!rejoinedPlayerIds.empty() && pack.version < ESerializationVersion::CURRENT)
+	{
+		logNetwork->info("Connection %d can not rejoin the game, its version %d is older than %d of the server", static_cast<int>(connection->connectionID), static_cast<int>(pack.version), static_cast<int>(ESerializationVersion::CURRENT));
+		LobbyShowMessage message;
+		message.message.appendTextID("vcmi.lobby.system.rejoinVersion");
+		connection->sendPack(message);
+		return;
+	}
+
 	LobbyRejoinGame rejoinGame;
-	if(rejoinedPlayerIds.empty() || pack.version < ESerializationVersion::CURRENT || !gh->fillRejoinGamestate(rejoinGame))
+	if(rejoinedPlayerIds.empty() || !gh->fillRejoinGamestate(rejoinGame))
 	{
 		logNetwork->info("Connection %d can not rejoin the game", static_cast<int>(connection->connectionID));
 		LobbyShowMessage message;
@@ -935,8 +1068,8 @@ void CVCMIServer::clientRejoining(std::shared_ptr<GameConnection> connection, Lo
 	{
 		auto & player = playerNames.at(playerId);
 		player.connection = connection->connectionID;
-		if(!deviceIdOf(pack.uuid).empty())
-			playerDevices[playerId] = deviceIdOf(pack.uuid);
+		if(!LobbyClientConnected::deviceIdOf(pack.uuid).empty())
+			playerDevices[playerId] = LobbyClientConnected::deviceIdOf(pack.uuid);
 		logNetwork->info("Player rejoined the game: name='%s', playerId=%d, connectionId=%d", player.name, static_cast<int>(playerId), static_cast<int>(connection->connectionID));
 
 		MetaString joinMessage;

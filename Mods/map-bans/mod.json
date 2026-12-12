@@ -1,0 +1,25 @@
+{
+	"name" : "Map bans",
+	"description" : "Bans artifacts, spells, secondary skills and heroes on every map, so that they never come from a random source: random artifacts and spells, treasures of random maps, shops, mage guilds, rewards and taverns. Artifacts or heroes that the author of a map placed on it stay. Edit the lists in mod.json of this mod. Only the mod of the server matters, a client may have other lists.",
+	"version" : "1.0",
+	"author" : "VCMI fork",
+	"contact" : "",
+	"modType" : "Mechanics",
+
+	"settings" : {
+		"mapBans" : {
+			// Identifiers as in config/artifacts.json of VCMI, e.g. "angelWings", "bootsOfLevitation", "armorOfWonder".
+			// A combined artifact can not be assembled without its banned parts
+			"artifacts" : [],
+			// Identifiers as in config/spells/*.json, e.g. "fly", "dimensionDoor", "townPortal", "armageddon"
+			"spells" : [],
+			// Identifiers as in config/skills.json, e.g. "logistics", "pathfinding"
+			"skills" : [],
+			// Identifiers as in config/heroes/*.json
+			"heroes" : []
+		}
+
+		// A combined artifact can also stay disabled while its parts appear on maps:
+		// "artifacts" : { "disabledCombinations" : [ "angelicAlliance" ] }
+	}
+}

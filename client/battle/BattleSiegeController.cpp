@@ -201,9 +201,29 @@ BattleSiegeController::BattleSiegeController(BattleInterface & owner, const CGTo
 		if ( !getWallPieceExistence(EWallVisual::EWallVisual(g)) )
 			continue;
 
-		auto fullState = static_cast<EWallState>(town->fortificationsLevel().wallsHealth);
-		wallPieceImages[g] = ENGINE->renderHandler().loadImage(getWallPieceImageName(EWallVisual::EWallVisual(g), fullState), EImageBlitMode::COLORKEY);
+		const auto & fortifications = town->fortificationsLevel();
+		auto state = static_cast<EWallState>(fortifications.wallsHealth);
+
+		// keep and towers are drawn even in towns without them, but the battle tracks them only when they exist
+		bool partInBattle = true;
+		if (g == EWallVisual::KEEP)
+			partInBattle = fortifications.citadelHealth > 0;
+		if (g == EWallVisual::BOTTOM_TOWER)
+			partInBattle = fortifications.lowerTowerHealth > 0;
+		if (g == EWallVisual::UPPER_TOWER)
+			partInBattle = fortifications.upperTowerHealth > 0;
+
+		// a battle resumed after a rejoin may already have damaged walls
+		if (partInBattle && g >= EWallVisual::DESTRUCTIBLE_FIRST && g <= EWallVisual::DESTRUCTIBLE_LAST)
+			state = owner.getBattle()->battleGetWallState(static_cast<EWallPart>(g - EWallVisual::DESTRUCTIBLE_FIRST));
+
+		wallPieceImages[g] = ENGINE->renderHandler().loadImage(getWallPieceImageName(EWallVisual::EWallVisual(g), state), EImageBlitMode::COLORKEY);
 	}
+
+	// same for the gate: open or destroyed in a resumed battle
+	applyGateState(owner.getBattle()->battleGetGateState());
+	if (owner.getBattle()->battleGetWallState(EWallPart::GATE) == EWallState::DESTROYED)
+		wallPieceImages[EWallVisual::GATE] = ENGINE->renderHandler().loadImage(getWallPieceImageName(EWallVisual::GATE, EWallState::DESTROYED), EImageBlitMode::COLORKEY);
 
 	// optional: not every town ships the drawbridge front overlay
 	auto gateFrontPath = ImagePath::builtinTODO(getSiegePrefix() + "DRWC.BMP");

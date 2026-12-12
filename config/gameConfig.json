@@ -171,6 +171,17 @@
 			"road"       : 4
 		},
 
+		"mapBans" :
+		{
+			// removed from the allowed lists of every map, so that they never appear from a random source:
+			// random artifacts and spells, treasure of random maps, shops, mage guilds, rewards, taverns.
+			// Artifacts or heroes placed on the map by its author stay
+			"artifacts" : [],
+			"heroes" : [],
+			"skills" : [],
+			"spells" : []
+		},
+
 		"mapFormat" : {
 			"restorationOfErathia" : {
 				"supported" : true,

@@ -183,6 +183,9 @@ public:
 	virtual void visitLobbyStartGame(LobbyStartGame & pack) {}
 	virtual void visitLobbyQueryState(LobbyQueryState & pack) {}
 	virtual void visitLobbyModsCheck(LobbyModsCheck & pack) {}
+	virtual void visitLobbyQueryRejoin(LobbyQueryRejoin & pack) {}
+	virtual void visitLobbyRejoinOffer(LobbyRejoinOffer & pack) {}
+	virtual void visitLobbyKickPlayer(LobbyKickPlayer & pack) {}
 	virtual void visitLobbyUpdateState(LobbyUpdateState & pack) {}
 	virtual void visitLobbyUpdateMapInfo(LobbyUpdateMapInfo & pack) {}
 	virtual void visitLobbyReloadMods(LobbyReloadMods & pack) {}

@@ -69,4 +69,5 @@ public:
 	void visitLobbyScenarioList(LobbyScenarioList & pack) override;
 	void visitLobbyScenarioInfo(LobbyScenarioInfo & pack) override;
 	void visitLobbySetBattleOnlyModeStartInfo(LobbySetBattleOnlyModeStartInfo & pack) override;
+	void visitLobbyKickPlayer(LobbyKickPlayer & pack) override;
 };

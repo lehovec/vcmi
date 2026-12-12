@@ -65,6 +65,7 @@ set(test_SRCS
 		map/CMapEditManagerTest.cpp
 		map/CMapFormatTest.cpp
 		map/CGArtifactRegressionTest.cpp
+		map/MapBansTest.cpp
 		map/HeroMissionCriticalTest.cpp
 		map/MapScriptTest.cpp
 		map/MapObjectDrawOrderTest.cpp
@@ -144,6 +145,7 @@ set(test_SRCS
 		server/battles/AttackSequenceTest.cpp
 		server/battles/BallistaDamageTest.cpp
 		server/battles/BattleDrawTest.cpp
+		server/battles/BattleNotificationTest.cpp
 		server/battles/BattleTestFixture.cpp
 		server/battles/BattleEventTriggerTest.cpp
 		server/battles/DamageCalculatorTest.cpp
@@ -171,6 +173,7 @@ set(test_SRCS
 		server/battles/TransmutationTest.cpp
 		server/activities/ActivityProcessorTest.cpp
 		server/RejoinTest.cpp
+		server/WaitingPlayersTest.cpp
 		mapObjects/CGCreatureJoiningTest.cpp
 		server/ArmyManagementTest.cpp
 		server/NeutralTownEventsTest.cpp

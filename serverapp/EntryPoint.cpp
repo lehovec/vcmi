@@ -61,10 +61,49 @@ class TurnStartCommand
 	boost::filesystem::path command;
 	std::vector<std::unique_ptr<bprocess::child>> running;
 
+	static std::string eventName(HumanTurnStart::Event event)
+	{
+		switch(event)
+		{
+			case HumanTurnStart::Event::TURN:
+				return "turn";
+			case HumanTurnStart::Event::BATTLE:
+				return "battle";
+			case HumanTurnStart::Event::BATTLE_MOVE:
+				return "battle-move";
+			case HumanTurnStart::Event::REMINDER:
+				return "reminder";
+		}
+		throw std::runtime_error("Unknown notification event");
+	}
+
 public:
 	explicit TurnStartCommand(boost::filesystem::path command)
 		: command(std::move(command))
 	{
+	}
+
+	TurnStartCommand(const TurnStartCommand &) = delete;
+	TurnStartCommand & operator=(const TurnStartCommand &) = delete;
+
+	~TurnStartCommand()
+	{
+		// a child still running when destroyed is terminated, e.g. a notification sent right before the game ends.
+		// Detaching is not enough: the service manager stops whatever is left of the server once it exits
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		for(auto & child : running)
+		{
+			std::error_code ec;
+			// polled, wait_until of boost.process v1 is deprecated as unreliable
+			while(child->running(ec) && std::chrono::steady_clock::now() < deadline)
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+			if(child->running(ec))
+			{
+				logGlobal->warn("Notification command is still running when the server stops, it is left running");
+				child->detach();
+			}
+		}
 	}
 
 	void run(const HumanTurnStart & turnStart)
@@ -76,7 +115,7 @@ public:
 		});
 
 		// arguments are passed without a shell, a player name can not inject a command
-		std::vector<std::string> args = {turnStart.name, turnStart.player.toString(), std::to_string(turnStart.day), turnStart.online ? "online" : "offline", turnStart.topic};
+		std::vector<std::string> args = {turnStart.name, turnStart.player.toString(), std::to_string(turnStart.day), turnStart.online ? "online" : "offline", turnStart.topic, eventName(turnStart.event), turnStart.opponent};
 
 		std::error_code ec;
 		auto child = std::make_unique<bprocess::child>(command, args, ec);
@@ -86,10 +125,62 @@ public:
 			return;
 		}
 
-		logGlobal->info("Running %s for the turn of %s", command.string(), turnStart.name);
+		logGlobal->info("Running %s for the %s of %s", command.string(), eventName(turnStart.event), turnStart.name);
 		running.push_back(std::move(child));
 	}
 };
+
+/// Writes the status of the game as JSON for tools outside of the game, replacing the file at once so that a reader never sees half of it
+static void writeServerStatus(const boost::filesystem::path & path, const ServerStatus & status)
+{
+	static const std::map<ServerStatus::Wait, std::string> waitNames = {
+		{ServerStatus::Wait::NONE, ""},
+		{ServerStatus::Wait::TURN, "turn"},
+		{ServerStatus::Wait::BATTLE, "battle"},
+	};
+
+	JsonNode root;
+	root["day"].Integer() = status.day;
+	root["updated"].Integer() = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+	root["players"].Vector();
+	root["battles"].Vector();
+	for(const auto & player : status.players)
+	{
+		JsonNode entry;
+		entry["name"].String() = player.name;
+		entry["color"].String() = player.color.toString();
+		entry["human"].Bool() = player.human;
+		entry["online"].Bool() = player.online;
+		entry["makingTurn"].Bool() = player.makingTurn;
+		entry["wait"].String() = waitNames.at(player.wait);
+		entry["waitingSince"].Integer() = player.waitingSince;
+		root["players"].Vector().push_back(entry);
+	}
+	for(const auto & battle : status.battles)
+	{
+		JsonNode entry;
+		entry["attacker"].String() = battle.attacker.toString();
+		entry["defender"].String() = battle.defender.isValidPlayer() ? battle.defender.toString() : "neutral";
+		root["battles"].Vector().push_back(entry);
+	}
+
+	const auto temporary = path.string() + ".tmp";
+	boost::system::error_code directoryError;
+	boost::filesystem::create_directories(path.parent_path(), directoryError);
+	{
+		std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+		file << root.toString();
+		if(!file)
+		{
+			logGlobal->error("Failed to write the server status to %s", temporary);
+			return;
+		}
+	}
+	boost::system::error_code ec;
+	boost::filesystem::rename(temporary, path, ec);
+	if(ec)
+		logGlobal->error("Failed to replace the server status %s: %s", path.string(), ec.message());
+}
 
 /// A command without a directory is searched in PATH, a relative path is relative to the directory the server was started in
 static boost::filesystem::path findTurnStartCommand(const std::string & command, const boost::filesystem::path & launchDirectory)
@@ -455,7 +546,9 @@ static void handleCommandOptions(int argc, const char * argv[], boost::program_o
 	("port", boost::program_options::value<ui16>(), "port at which server will listen to connections from client")
 	("lobby", "start server in lobby mode in which server connects to a global lobby")
 	("resume", "resume the game of the newest autosave, players rejoin it under their names")
-	("on-turn-start", boost::program_options::value<std::string>(), "command to run when the turn of a human player starts, with the player name, color, day, online or offline and the notification topic of the player as arguments");
+	("on-turn-start", boost::program_options::value<std::string>(), "command to run when the turn of a human player starts, another player attacks them, or the game still waits for them, with the player name, color, day, online or offline, the notification topic of the player, the event (turn, battle, battle-move or reminder) and the attacker of a battle or the hours of waiting as arguments")
+	("remind-after", boost::program_options::value<double>(), "hours after which, and then again every as many hours, the command of --on-turn-start reminds a human player that the game waits for them")
+	("status-file", boost::program_options::value<std::string>(), "file to which the server writes the status of the game as JSON when it changes: players, whose turn it is and since when, and battles");
 
 	if(argc > 1)
 	{
@@ -564,6 +657,18 @@ int main(int argc, const char * argv[])
 				turnStartCommand->run(turnStart);
 			};
 			server.notificationSecret = loadNotificationSecret();
+		}
+
+		if(opts.count("remind-after"))
+			server.turnReminderInterval = std::chrono::seconds(static_cast<int64_t>(opts["remind-after"].as<double>() * 3600));
+
+		if(opts.count("status-file"))
+		{
+			const auto statusPath = boost::filesystem::absolute(opts["status-file"].as<std::string>(), launchDirectory);
+			server.serverStatusListener = [statusPath](const ServerStatus & status)
+			{
+				writeServerStatus(statusPath, status);
+			};
 		}
 
 		server.prepare(connectToLobby, true);

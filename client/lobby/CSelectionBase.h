@@ -11,6 +11,8 @@
 
 #include "../mainmenu/CMainMenu.h"
 
+#include "../../lib/serializer/PlayerConnectionID.h"
+
 class CMapInfo;
 struct StartInfo;
 struct PlayerInfo;
@@ -83,6 +85,27 @@ public:
 	void keyPressed(EShortcut key) override;
 };
 
+/// Names of the players in the lobby, a player that left is shown as offline and keeps the seat.
+/// The host removes a player of another client by clicking the name
+class LobbyPlayerList : public CIntObject
+{
+	class Entry : public CIntObject
+	{
+		std::shared_ptr<CLabel> label;
+		PlayerConnectionID playerId;
+		std::string name;
+
+	public:
+		Entry(const Point & position, int width, PlayerConnectionID playerId, const std::string & name, bool online);
+		void clickPressed(const Point & cursorPosition) override;
+	};
+
+	std::vector<std::shared_ptr<Entry>> entries;
+
+public:
+	LobbyPlayerList();
+};
+
 class InfoCard : public CIntObject
 {
 	std::shared_ptr<CPicture> playerListBg;
@@ -110,7 +133,7 @@ class InfoCard : public CIntObject
 	std::shared_ptr<CLabel> labelVictoryConditionText;
 	std::shared_ptr<CLabel> labelLossConditionText;
 
-	std::shared_ptr<CLabelGroup> labelGroupPlayers;
+	std::shared_ptr<LobbyPlayerList> labelGroupPlayers;
 	std::shared_ptr<CButton> buttonInvitePlayers;
 	std::shared_ptr<CButton> buttonOpenGlobalLobby;
 

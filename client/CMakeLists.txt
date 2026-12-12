@@ -62,6 +62,7 @@ set(vcmiclientcommon_SRCS
 
 	mainmenu/CCampaignScreen.cpp
 	mainmenu/CMainMenu.cpp
+	mainmenu/QuickConnect.cpp
 	mainmenu/CPrologEpilogVideo.cpp
 	mainmenu/CreditsScreen.cpp
 	mainmenu/CHighScoreScreen.cpp
@@ -277,6 +278,7 @@ set(vcmiclientcommon_HEADERS
 
 	mainmenu/CCampaignScreen.h
 	mainmenu/CMainMenu.h
+	mainmenu/QuickConnect.h
 	mainmenu/CPrologEpilogVideo.h
 	mainmenu/CreditsScreen.h
 	mainmenu/CHighScoreScreen.h

@@ -1,0 +1,12 @@
+{
+	"domain": "play.example.com",
+	"publicIp": "203.0.113.10",
+	"acmeEmail": "admin@example.com",
+	"image": "vcmi-browser-client:latest",
+	"serverPort": 3030,
+	"firstMediaPort": 52000,
+	"players": [
+		{ "name": "Alice", "password": "change-me" },
+		{ "name": "Bob", "password": "change-me-too" }
+	]
+}

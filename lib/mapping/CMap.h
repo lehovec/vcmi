@@ -252,6 +252,8 @@ public:
 	void banWaterSpells();
 	void banWaterSkills();
 	void banWaterContent();
+	/// Removes the artifacts, heroes, skills and spells that game settings ban on every map from the allowed ones
+	void banEntitiesOfSettings(const IGameSettings & settings);
 
 	/// Gets object of specified type on requested position
 	const CGObjectInstance * getObjectiveObjectFrom(const int3 & pos, Obj type);

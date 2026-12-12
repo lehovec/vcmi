@@ -10,6 +10,7 @@
 #pragma once
 
 #include "HumanTurnStart.h"
+#include "ServerStatus.h"
 #include "IGameServer.h"
 
 #include "../lib/network/NetworkInterface.h"
@@ -20,6 +21,7 @@ class CMapInfo;
 
 struct CPackForLobby;
 struct LobbyClientConnected;
+struct LobbyQueryRejoin;
 
 class GameConnection;
 struct StartInfo;
@@ -50,6 +52,8 @@ class CVCMIServer : public LobbyInfo, public INetworkServerListener, public INet
 	std::unique_ptr<IServerLibraryReloader> libraryReloader;
 
 	EServerState state = EServerState::LOBBY;
+	/// Set while the game of an autosave of this server is prepared, see resumeNewestAutosave
+	bool resumingAutosave = false;
 
 	std::shared_ptr<GameConnection> findConnection(const std::shared_ptr<INetworkConnection> &);
 
@@ -66,6 +70,10 @@ class CVCMIServer : public LobbyInfo, public INetworkServerListener, public INet
 	std::map<PlayerConnectionID, std::string> playerDevices;
 	/// Removes players that left during gameplay, their seats are no longer reserved
 	void dropOfflinePlayers();
+	/// Seat of the host that left the lobby, the client that takes it back is the host again
+	PlayerConnectionID lobbyHostSeat = PlayerConnectionID::INVALID;
+	/// Gives a client that joins the lobby the seats its players kept when they left it, returns the names that got no seat
+	std::vector<std::string> retakeLobbySeats(const std::shared_ptr<GameConnection> & connection, const std::vector<std::string> & names, const std::string & deviceId);
 
 	bool isHostConnected() const;
 	void announceHostChange();
@@ -101,6 +109,10 @@ public:
 	/// because a connection that the client left stays open until a network timeout. With several seats of one name,
 	/// a seat of another known device is never taken
 	static std::vector<PlayerConnectionID> chooseRejoinSeats(const std::vector<RejoinCandidate> & seats, const std::vector<std::string> & names, const std::string & deviceId);
+	/// Names of the players that the asking client would rejoin as, empty if it can not rejoin
+	std::vector<std::string> rejoinOffer(const LobbyQueryRejoin & query) const;
+	/// Removes a player from the lobby and frees the seat, the client of the player leaves the lobby if it has no other player
+	void kickPlayer(PlayerConnectionID playerId);
 
 	uint16_t getPort() const override
 	{
@@ -145,6 +157,10 @@ public:
 	HumanTurnStartListener humanTurnStartListener;
 	/// Passed to the game handler of every game, see CGameHandler::notificationSecret
 	std::string notificationSecret;
+	/// Passed to the game handler of every game, see CGameHandler::serverStatusListener
+	ServerStatusListener serverStatusListener;
+	/// Passed to the game handler of every game, see CGameHandler::turnReminderInterval
+	std::chrono::seconds turnReminderInterval{0};
 
 	CVCMIServer(uint16_t port, bool runByClient, std::unique_ptr<IServerLibraryReloader> libraryReloader);
 	~CVCMIServer();

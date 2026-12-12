@@ -38,6 +38,15 @@ struct DLL_LINKAGE LobbyClientConnected : public CLobbyPackToPropagate
 	/// A client puts its persistent device id and this separator in front of the uuid, to rejoin its seats after a restart
 	static constexpr char DEVICE_ID_SEPARATOR = ':';
 
+	/// Persistent device id that a client puts in front of its uuid, empty for an older client
+	static std::string deviceIdOf(const std::string & clientUuid)
+	{
+		const auto separator = clientUuid.find(DEVICE_ID_SEPARATOR);
+		if(separator == std::string::npos)
+			return {};
+		return clientUuid.substr(0, separator);
+	}
+
 	// Set by client before sending pack to server
 	std::string uuid; ///< unique for each client process
 	std::vector<std::string> names;
@@ -244,6 +253,49 @@ struct DLL_LINKAGE LobbyModsCheck : public CPackForLobby
 		h & mods;
 		h & hostAccountDisplayName;
 		h & participantNames;
+	}
+};
+
+/// Sent by a client that played on the server before, to learn without joining whether it can rejoin the game in progress
+struct DLL_LINKAGE LobbyQueryRejoin : public CLobbyPackToServer
+{
+	std::string uuid; ///< as in LobbyClientConnected, its device id prefers the seats of the same device
+	std::vector<std::string> names;
+	ESerializationVersion version = ESerializationVersion::CURRENT;
+
+	void visitTyped(ICPackVisitor & visitor) override;
+
+	template <typename Handler> void serialize(Handler & h)
+	{
+		h & uuid;
+		h & names;
+		h & version;
+	}
+};
+
+/// Server response to LobbyQueryRejoin
+struct DLL_LINKAGE LobbyRejoinOffer : public CPackForLobby
+{
+	std::vector<std::string> players; ///< names of the players the client would rejoin as, empty if it can not rejoin
+
+	void visitTyped(ICPackVisitor & visitor) override;
+
+	template <typename Handler> void serialize(Handler & h)
+	{
+		h & players;
+	}
+};
+
+/// Sent by the host to remove a player from the lobby and free the seat, the server sends it on to the client of the player
+struct DLL_LINKAGE LobbyKickPlayer : public CLobbyPackToServer
+{
+	PlayerConnectionID playerId = PlayerConnectionID::INVALID;
+
+	void visitTyped(ICPackVisitor & visitor) override;
+
+	template <typename Handler> void serialize(Handler & h)
+	{
+		h & playerId;
 	}
 };
 

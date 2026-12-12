@@ -18,6 +18,7 @@
 #include "../lib/serializer/GameConnectionID.h"
 #include "../lib/serializer/PlayerConnectionID.h"
 #include "HumanTurnStart.h"
+#include "ServerStatus.h"
 
 struct SideInBattle;
 class IMarket;
@@ -240,6 +241,29 @@ public:
 
 	HumanTurnStartListener humanTurnStartListener;
 	void notifyHumanTurnStart(PlayerColor player);
+	/// Notifies a human player attacked by another player, see BattleFlowProcessor for when
+	void notifyHumanOfBattle(PlayerColor player, HumanTurnStart::Event event, PlayerColor attacker);
+	void notifyHuman(PlayerColor player, HumanTurnStart::Event event, const std::string & opponent);
+
+	/// Receives the status of the game when it changes, checked every statusInterval
+	ServerStatusListener serverStatusListener;
+	/// How often a human player that the game waits for is reminded by the turn start listener, zero for never
+	std::chrono::seconds turnReminderInterval{0};
+	/// Time of the status and of the reminders, replaceable in tests
+	std::function<std::chrono::system_clock::time_point()> clock = []() { return std::chrono::system_clock::now(); };
+	static constexpr int statusIntervalMs = 5000;
+	int msSinceStatusUpdate = 0;
+	/// When the turn of a human player started, or the server resumed it
+	std::map<PlayerColor, std::chrono::system_clock::time_point> humanTurnStarted;
+	struct WaitingPlayer
+	{
+		ServerStatus::Wait wait = ServerStatus::Wait::NONE;
+		std::chrono::system_clock::time_point since;
+		std::chrono::system_clock::time_point reminded;
+	};
+	std::map<PlayerColor, WaitingPlayer> waitingPlayers;
+	std::optional<ServerStatus> publishedStatus;
+	ServerStatus serverStatus() const;
 	/// Secret of the server that notification topics are derived from, empty if the server sends no notifications
 	std::string notificationSecret;
 	/// Short topic, e.g. of an ntfy app, under which the player gets turn notifications. Stays the same for the game after a restart of the server
@@ -345,6 +369,8 @@ public:
 
 	void start(bool resume);
 	void tick(int millisecondsPassed);
+	/// Publishes the status of the game and reminds the players that it waits for
+	void updateWaitingPlayers();
 	bool sacrificeArtifact(const IMarket * market, const CGHeroInstance * hero, const std::vector<ArtifactInstanceID> & arts);
 	void spawnWanderingMonsters(CreatureID creatureID);
 

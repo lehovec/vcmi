@@ -41,6 +41,7 @@
 #include "media/IVideoPlayer.h"
 
 #include "mainmenu/CMainMenu.h"
+#include "mainmenu/QuickConnect.h"
 #include "mainmenu/CPrologEpilogVideo.h"
 #include "mainmenu/CHighScoreScreen.h"
 
@@ -797,6 +798,10 @@ void CServerHandler::startGameplay(std::shared_ptr<CGameState> gameState)
 	}
 
 	gameplayReplayer = std::make_unique<GameplayReplayer>();
+
+	// a game of the global lobby is joined through the lobby
+	if(!isServerLocal() && serverMode == EServerMode::LOCAL)
+		QuickConnect::remember(serverHostname, serverPort, localPlayerNames);
 
 	if (isGuest())
 		networkLagCompensator = std::make_unique<NetworkLagCompensator>(getNetworkHandler(), gameState);

@@ -48,6 +48,8 @@
 #include "../../lib/mapping/CMapHeader.h"
 #include "../../lib/mapping/CMapInfo.h"
 #include "../../lib/networkPacks/PacksForLobby.h"
+#include "../../lib/serializer/GameConnection.h"
+#include "../../lib/serializer/GameConnection.h"
 #include "../../lib/texts/CGeneralTextHandler.h"
 #include "../../lib/entities/faction/CFaction.h"
 #include "../../lib/entities/faction/CTown.h"
@@ -225,7 +227,7 @@ InfoCard::InfoCard()
 		labelDifficulty = std::make_shared<CLabel>(62, 472, FONT_SMALL, ETextAlignment::CENTER, Colors::WHITE);
 		labelDifficultyPercent = std::make_shared<CLabel>(311, 472, FONT_SMALL, ETextAlignment::CENTER, Colors::WHITE);
 
-		labelGroupPlayers = std::make_shared<CLabelGroup>(FONT_SMALL, ETextAlignment::TOPLEFT, Colors::WHITE);
+		labelGroupPlayers = std::make_shared<LobbyPlayerList>();
 		disableLabelRedraws();
 	}
 	setChat(false);
@@ -290,15 +292,19 @@ void InfoCard::changeSelection()
 
 	OBJECT_CONSTRUCTION;
 	// FIXME: We recreate them each time because CLabelGroup don't use smart pointers
-	labelGroupPlayers = std::make_shared<CLabelGroup>(FONT_SMALL, ETextAlignment::TOPLEFT, Colors::WHITE);
+	labelGroupPlayers = std::make_shared<LobbyPlayerList>();
 	if(!showChat)
 		labelGroupPlayers->disable();
+}
 
+LobbyPlayerList::LobbyPlayerList()
+{
+	OBJECT_CONSTRUCTION;
 	const auto & font = ENGINE->renderHandler().loadFont(FONT_SMALL);
 
-	for(const auto & p : GAME->server().playerNames)
+	for(const auto & [playerId, player] : GAME->server().playerNames)
 	{
-		int slotsUsed = labelGroupPlayers->currentSize();
+		const int slotsUsed = entries.size();
 		Point labelPosition;
 
 		if(slotsUsed < 4)
@@ -306,8 +312,52 @@ void InfoCard::changeSelection()
 		else
 			labelPosition = Point(193, 285 + (slotsUsed - 4) * font->getLineHeight()); // right column
 
-		labelGroupPlayers->add(labelPosition.x, labelPosition.y, p.second.name);
+		entries.push_back(std::make_shared<Entry>(labelPosition, 165, playerId, player.name, player.connection != GameConnectionID::INVALID));
 	}
+}
+
+LobbyPlayerList::Entry::Entry(const Point & position, int width, PlayerConnectionID playerId, const std::string & name, bool online)
+	: CIntObject(LCLICK, position)
+	, playerId(playerId)
+	, name(name)
+{
+	OBJECT_CONSTRUCTION;
+	std::string text = name;
+	if(!online)
+	{
+		MetaString offline;
+		offline.appendTextID("vcmi.lobby.playerOffline");
+		offline.replaceRawString(name);
+		text = offline.toString(&GAME->translator());
+	}
+
+	label = std::make_shared<CLabel>(0, 0, FONT_SMALL, ETextAlignment::TOPLEFT, online ? Colors::WHITE : Colors::GRAY, text, width);
+	pos.w = width;
+	pos.h = ENGINE->renderHandler().loadFont(FONT_SMALL)->getLineHeight();
+}
+
+void LobbyPlayerList::Entry::clickPressed(const Point & cursorPosition)
+{
+	auto & server = GAME->server();
+	if(!server.isHost() || server.getState() != EClientState::LOBBY)
+		return;
+
+	// players of the host itself are not kicked
+	const auto player = server.playerNames.find(playerId);
+	if(player == server.playerNames.end() || player->second.connection == server.logicConnection->connectionID)
+		return;
+
+	MetaString question;
+	question.appendTextID("vcmi.lobby.kickPlayer");
+	question.replaceRawString(name);
+
+	const PlayerConnectionID kickedId = playerId;
+	CInfoWindow::showYesNoDialog(question.toString(&GAME->translator()), {}, [kickedId]()
+	{
+		LobbyKickPlayer kick;
+		kick.playerId = kickedId;
+		GAME->server().sendLobbyPack(kick);
+	}, {});
 }
 
 void InfoCard::clearSelection()

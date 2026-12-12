@@ -176,6 +176,8 @@ public:
 	void onScreenResize() override;
 	void makeActiveInterface();
 	static void openLobby(ESelectionScreen screenType, bool host, const std::vector<std::string> & names, ELoadMode loadMode, bool battleMode, bool hotseatMode = false, std::string server = {}, ui16 port = 0);
+	/// Joins the game in progress on the server, which the player played before, see QuickConnect
+	static void rejoinGame(const std::string & server, ui16 port, const std::vector<std::string> & names);
 	static void openCampaignLobby(const std::string & campaignFileName, const std::string & campaignSet);
 	static void startTutorial();
 	static void openHighScoreScreen();
@@ -197,6 +199,7 @@ class CSimpleJoinScreen : public WindowBase
 	std::shared_ptr<CGStatusBar> statusBar;
 	std::shared_ptr<CTextInput> inputAddress;
 	std::shared_ptr<CTextInput> inputPort;
+	bool preview = true;
 
 	void connectToServer();
 	void leaveScreen();
@@ -204,7 +207,8 @@ class CSimpleJoinScreen : public WindowBase
 	void startConnection(const std::string & addr = {}, ui16 port = 0);
 
 public:
-	CSimpleJoinScreen(bool host = true, const std::string & server = {}, ui16 port = 0);
+	/// Without preview the screen connects to the server without showing the lobby of the server first
+	CSimpleJoinScreen(bool host = true, const std::string & server = {}, ui16 port = 0, bool preview = true);
 };
 
 class CLoadingScreen : virtual public CWindowObject, virtual public Load::Progress

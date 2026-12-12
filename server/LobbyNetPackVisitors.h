@@ -50,6 +50,8 @@ public:
 	void visitLobbyRequestScenarioInfo(LobbyRequestScenarioInfo & pack) override;
 	void visitLobbyRequestQuickLoadInfo(LobbyRequestQuickLoadInfo & pack) override;
 	void visitLobbyQueryState(LobbyQueryState & pack) override;
+	void visitLobbyQueryRejoin(LobbyQueryRejoin & pack) override;
+	void visitLobbyKickPlayer(LobbyKickPlayer & pack) override;
 	void visitLobbySetBattleOnlyModeStartInfo(LobbySetBattleOnlyModeStartInfo & pack) override;
 	void visitLobbySetMap(LobbySetMap & pack) override;
 	void visitLobbySetCampaign(LobbySetCampaign & pack) override;
@@ -116,6 +118,8 @@ public:
 	void visitLobbySetDifficulty(LobbySetDifficulty & pack) override;
 	void visitLobbyForceSetPlayer(LobbyForceSetPlayer & pack) override;
 	void visitLobbyQueryState(LobbyQueryState & pack) override;
+	void visitLobbyQueryRejoin(LobbyQueryRejoin & pack) override;
+	void visitLobbyKickPlayer(LobbyKickPlayer & pack) override;
 	void visitLobbyPvPAction(LobbyPvPAction & pack) override;
 	void visitLobbyDelete(LobbyDelete & pack) override;
 	void visitLobbyRequestScenarioList(LobbyRequestScenarioList & pack) override;

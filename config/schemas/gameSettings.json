@@ -28,6 +28,16 @@
 				"road"        : { "type" : "number" }
 			}
 		},
+		"mapBans" : {
+			"type" : "object",
+			"additionalProperties" : false,
+			"properties" : {
+				"artifacts" : { "type" : "array", "items" : { "type" : "string" } },
+				"heroes" :    { "type" : "array", "items" : { "type" : "string" } },
+				"skills" :    { "type" : "array", "items" : { "type" : "string" } },
+				"spells" :    { "type" : "array", "items" : { "type" : "string" } }
+			}
+		},
 		"mapFormat" : {
 			"type" : "object",
 			"additionalProperties" : false,

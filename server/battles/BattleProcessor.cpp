@@ -101,6 +101,7 @@ void BattleProcessor::restartBattle(const BattleID & battleID, const CArmedInsta
 	assert(lastBattleActivity.belligerents[BattleSide::DEFENDER] == battle->getSideArmy(BattleSide::DEFENDER));
 
 	resultProcessor->battleCancelled(battleID);
+	flowProcessor->onBattleEnded(battleID);
 
 	BattleCancelled bc;
 	bc.battleID = battleID;
@@ -151,6 +152,7 @@ void BattleProcessor::startBattle(const CArmedInstance *army1, const CArmedInsta
 	{
 		tryLearnEnemySpellsPreBattle(battle, BattleSide::ATTACKER);
 		tryLearnEnemySpellsPreBattle(battle, BattleSide::DEFENDER);
+		gameHandler->notifyHumanOfBattle(battle->getSide(BattleSide::DEFENDER).color, HumanTurnStart::Event::BATTLE, battle->getSide(BattleSide::ATTACKER).color);
 	}
 
 	flowProcessor->onBattleStarted(*battle);
@@ -447,5 +449,6 @@ void BattleProcessor::endBattleConfirm(const BattleID & battleID)
 	if (!battle)
 		throw std::runtime_error("Confirming the end of a battle that does not exist");
 
+	flowProcessor->onBattleEnded(battleID);
 	resultProcessor->endBattleConfirm(*battle);
 }
