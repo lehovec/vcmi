@@ -951,6 +951,11 @@ void LobbySetExtraOptions::visitTyped(ICPackVisitor & visitor)
 	visitor.visitLobbySetExtraOptions(*this);
 }
 
+void LobbySetMapBans::visitTyped(ICPackVisitor & visitor)
+{
+	visitor.visitLobbySetMapBans(*this);
+}
+
 void LobbySetDifficulty::visitTyped(ICPackVisitor & visitor)
 {
 	visitor.visitLobbySetDifficulty(*this);

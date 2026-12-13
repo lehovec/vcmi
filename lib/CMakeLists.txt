@@ -356,6 +356,7 @@ set(lib_MAIN_SRCS
 	IHandlerBase.cpp
 	LoadProgress.cpp
 	LogicalExpression.cpp
+	MapBansInfo.cpp
 	ObstacleHandler.cpp
 	StartInfo.cpp
 	ResourceSet.cpp
@@ -888,6 +889,7 @@ set(lib_MAIN_HEADERS
 	int3.h
 	LoadProgress.h
 	LogicalExpression.h
+	MapBansInfo.h
 	ObstacleHandler.h
 	Point.h
 	Rect.h

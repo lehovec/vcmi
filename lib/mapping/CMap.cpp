@@ -20,8 +20,7 @@
 #include "../GameLibrary.h"
 #include "../GameSettings.h"
 #include "../IGameSettings.h"
-#include "../modding/IdentifierStorage.h"
-#include "../modding/ModScope.h"
+#include "../MapBansInfo.h"
 #include "../MapLayerHandler.h"
 #include "../RiverHandler.h"
 #include "../RoadHandler.h"
@@ -854,22 +853,24 @@ bool CMap::calculateWaterContent()
 
 void CMap::banEntitiesOfSettings(const IGameSettings & settings)
 {
-	auto forEachBanned = [&settings](EGameSettings option, const std::string & type, const std::function<void(int32_t)> & ban)
-	{
-		for(const auto & entry : settings.getValue(option).Vector())
-		{
-			auto id = LIBRARY->identifiers()->getIdentifier(ModScope::scopeGame(), type, entry.String(), true);
-			if(id)
-				ban(*id);
-			else
-				logMod->warn("Unknown %s '%s' in banned map entities of game settings", type, entry.String());
-		}
-	};
+	JsonNode lists;
+	lists["artifacts"] = settings.getValue(EGameSettings::MAP_BANS_ARTIFACTS);
+	lists["heroes"] = settings.getValue(EGameSettings::MAP_BANS_HEROES);
+	lists["skills"] = settings.getValue(EGameSettings::MAP_BANS_SKILLS);
+	lists["spells"] = settings.getValue(EGameSettings::MAP_BANS_SPELLS);
+	banEntities(MapBansInfo::fromJson(lists));
+}
 
-	forEachBanned(EGameSettings::MAP_BANS_ARTIFACTS, "artifact", [this](int32_t id){ allowedArtifact.erase(ArtifactID(id)); });
-	forEachBanned(EGameSettings::MAP_BANS_HEROES, "hero", [this](int32_t id){ allowedHeroes.erase(HeroTypeID(id)); });
-	forEachBanned(EGameSettings::MAP_BANS_SKILLS, "skill", [this](int32_t id){ allowedAbilities.erase(SecondarySkill(id)); });
-	forEachBanned(EGameSettings::MAP_BANS_SPELLS, "spell", [this](int32_t id){ allowedSpells.erase(SpellID(id)); });
+void CMap::banEntities(const MapBansInfo & bans)
+{
+	for(const auto & id : bans.artifacts)
+		allowedArtifact.erase(id);
+	for(const auto & id : bans.heroes)
+		allowedHeroes.erase(id);
+	for(const auto & id : bans.skills)
+		allowedAbilities.erase(id);
+	for(const auto & id : bans.spells)
+		allowedSpells.erase(id);
 }
 
 void CMap::banWaterContent()

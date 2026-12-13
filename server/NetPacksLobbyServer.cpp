@@ -750,6 +750,14 @@ void ApplyOnServerNetPackVisitor::visitLobbySetExtraOptions(LobbySetExtraOptions
 	result = true;
 }
 
+void ApplyOnServerNetPackVisitor::visitLobbySetMapBans(LobbySetMapBans & pack)
+{
+	// a client may send identifiers that the server does not know, its lobby screen then could not name them
+	srv.si->mapBans = pack.mapBans;
+	srv.si->mapBans.removeInvalid();
+	result = true;
+}
+
 void ApplyOnServerNetPackVisitor::visitLobbySetDifficulty(LobbySetDifficulty & pack)
 {
 	auto difficulty = static_cast<EMapDifficulty>(std::clamp<uint8_t>(pack.difficulty, 0, 4));

@@ -25,6 +25,7 @@ class GameConnection;
 class PlayerColor;
 struct StartInfo;
 struct TurnTimerInfo;
+struct MapBansInfo;
 
 class CMapInfo;
 class CGameState;
@@ -94,6 +95,7 @@ public:
 	virtual void setTurnTimerInfo(const TurnTimerInfo &) const = 0;
 	virtual void setSimturnsInfo(const SimturnsInfo &) const = 0;
 	virtual void setExtraOptionsInfo(const ExtraOptionsInfo & info) const = 0;
+	virtual void setMapBans(const MapBansInfo & bans) const = 0;
 	virtual void sendMessage(const std::string & txt) const = 0;
 	virtual void sendGuiAction(ui8 action) const = 0; // TODO: possibly get rid of it?
 	virtual void sendStartGame(bool allowOnlyAI = false, bool verify = true) const = 0;
@@ -254,6 +256,7 @@ public:
 	void setTurnTimerInfo(const TurnTimerInfo &) const override;
 	void setSimturnsInfo(const SimturnsInfo &) const override;
 	void setExtraOptionsInfo(const ExtraOptionsInfo &) const override;
+	void setMapBans(const MapBansInfo & bans) const override;
 	void sendMessage(const std::string & txt) const override;
 	void sendGuiAction(ui8 action) const override;
 	void sendRestartGame() const override;

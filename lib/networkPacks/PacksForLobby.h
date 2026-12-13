@@ -570,6 +570,18 @@ struct DLL_LINKAGE LobbySetExtraOptions : public CLobbyPackToServer
 	}
 };
 
+struct DLL_LINKAGE LobbySetMapBans : public CLobbyPackToServer
+{
+	MapBansInfo mapBans;
+
+	void visitTyped(ICPackVisitor & visitor) override;
+
+	template <typename Handler> void serialize(Handler &h)
+	{
+		h & mapBans;
+	}
+};
+
 struct DLL_LINKAGE LobbySetDifficulty : public CLobbyPackToServer
 {
 	ui8 difficulty = 0;

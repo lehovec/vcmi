@@ -11,6 +11,7 @@
 
 #include "GameLibrary.h"
 #include "IGameSettings.h"
+#include "MapBansInfo.h"
 #include "callback/EditorCallback.h"
 #include "json/JsonNode.h"
 #include "mapping/CMap.h"
@@ -70,4 +71,38 @@ TEST(MapBansTest, noBansByDefault)
 
 	EXPECT_EQ(map.allowedArtifact, artifacts);
 	EXPECT_EQ(map.allowedSpells, spells);
+}
+
+TEST(MapBansTest, lobbyBansAreRemovedFromAllowedOnes)
+{
+	EditorCallback cb(nullptr);
+	CMap map(&cb);
+	cb.setMap(&map);
+
+	MapBansInfo bans;
+	bans.artifacts.insert(ArtifactID(idOf("artifact", "angelWings")));
+	bans.spells.insert(SpellID(idOf("spell", "dimensionDoor")));
+	bans.heroes.insert(HeroTypeID(idOf("hero", "orrin")));
+	map.banEntities(bans);
+
+	EXPECT_FALSE(map.allowedArtifact.count(ArtifactID(idOf("artifact", "angelWings"))));
+	EXPECT_TRUE(map.allowedArtifact.count(ArtifactID(idOf("artifact", "bootsOfLevitation"))));
+	EXPECT_FALSE(map.allowedSpells.count(SpellID(idOf("spell", "dimensionDoor"))));
+	EXPECT_FALSE(map.allowedHeroes.count(HeroTypeID(idOf("hero", "orrin"))));
+}
+
+TEST(MapBansTest, lobbyBansDropInvalidEntriesAndSurviveJson)
+{
+	MapBansInfo bans;
+	bans.artifacts.insert(ArtifactID(idOf("artifact", "angelWings")));
+	bans.skills.insert(SecondarySkill(idOf("skill", "logistics")));
+	// combined artifacts are never allowed on a map, numbers out of range are no entities at all
+	bans.artifacts.insert(ArtifactID(idOf("artifact", "angelicAlliance")));
+	bans.spells.insert(SpellID(100000));
+
+	bans.removeInvalid();
+	EXPECT_EQ(MapBansInfo::fromJson(bans.toJson()), bans);
+	EXPECT_EQ(bans.artifacts, std::set<ArtifactID>{ArtifactID(idOf("artifact", "angelWings"))});
+	EXPECT_TRUE(bans.spells.empty());
+	EXPECT_EQ(bans.skills.size(), 1);
 }

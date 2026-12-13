@@ -220,6 +220,7 @@ void CGameState::init(const IMapService * mapService, StartInfo * si, IGameRando
 
 	// before random objects, heroes and towns are set up: banned entities never come from a random source
 	map->banEntitiesOfSettings(getSettings());
+	map->banEntities(scenarioOps->mapBans);
 
 	day = 0;
 
@@ -390,6 +391,7 @@ void CGameState::initNewGame(const IMapService * mapService, vstd::RNG & randomG
 
 		// Gen map
 		CMapGenerator mapGenerator(*scenarioOps->mapGenOptions, this, randomGenerator.nextInt());
+		mapGenerator.setBannedEntities(scenarioOps->mapBans);
 		progressTracking.include(mapGenerator);
 
 		map = mapGenerator.generate();

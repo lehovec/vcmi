@@ -13,6 +13,7 @@
 #include "CMapGenOptions.h"
 #include "ZonePlacementConfig.h"
 #include "../LoadProgress.h"
+#include "../MapBansInfo.h"
 
 #include <set>
 
@@ -71,6 +72,8 @@ public:
 
 	void setSingleThread(bool value);
 	void setDumpStages(std::set<std::string> stages);
+	/// Bans of the lobby, applied together with the bans of game settings before any treasure is placed
+	void setBannedEntities(const MapBansInfo & bans);
 
 	/// Next unused two-way monolith subtype. Thread-safe; called from the parallel connection-placement phase.
 	int getNextMonlithIndex();
@@ -114,6 +117,7 @@ private:
 	int randomSeed;
 	CMapGenOptions& mapGenOptions;
 	Config config;
+	MapBansInfo bannedEntities;
 	std::unique_ptr<RmgMap> map;
 	std::unique_ptr<RmgMapDumper> mapDumper;
 	std::shared_ptr<CZonePlacer> placer;

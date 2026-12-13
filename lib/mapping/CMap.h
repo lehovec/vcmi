@@ -36,6 +36,7 @@ class CInputStream;
 class CMapEditManager;
 class JsonSerializeFormat;
 class IGameSettings;
+struct MapBansInfo;
 class GameSettings;
 struct TeleportChannel;
 enum class EGameSettings;
@@ -254,6 +255,8 @@ public:
 	void banWaterContent();
 	/// Removes the artifacts, heroes, skills and spells that game settings ban on every map from the allowed ones
 	void banEntitiesOfSettings(const IGameSettings & settings);
+	/// Removes the given artifacts, heroes, skills and spells from the allowed ones
+	void banEntities(const MapBansInfo & bans);
 
 	/// Gets object of specified type on requested position
 	const CGObjectInstance * getObjectiveObjectFrom(const int3 & pos, Obj type);

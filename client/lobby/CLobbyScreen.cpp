@@ -429,6 +429,12 @@ void CLobbyScreen::updateAfterStateChange()
 		info.recordGame = persistentStorage["startExtraOptions"][isMultiplayer ? "multiPlayer" : "singlePlayer"]["recordGame"].Bool();
 		if(info != GAME->server().si->extraOptionsInfo)
 			GAME->server().setExtraOptionsInfo(info);
+
+		// the bans that this host chose for its previous game
+		MapBansInfo bans = MapBansInfo::fromJson(persistentStorage["startMapBans"]);
+		bans.removeInvalid();
+		if(bans != GAME->server().si->mapBans)
+			GAME->server().setMapBans(bans);
 	}
 
 	if (tabOpt)

@@ -138,6 +138,11 @@ void CMapGenerator::setDumpStages(std::set<std::string> stages)
 	config.dumpStages = std::move(stages);
 }
 
+void CMapGenerator::setBannedEntities(const MapBansInfo & bans)
+{
+	bannedEntities = bans;
+}
+
 //must be instantiated in .cpp file for access to complete types of all member fields
 CMapGenerator::~CMapGenerator() = default;
 
@@ -505,6 +510,7 @@ void CMapGenerator::addHeaderInfo()
 
 	// bans of game settings, e.g. of a mod, win over the template, so that no treasure of the map has them
 	m.banEntitiesOfSettings(m.getSettings());
+	m.banEntities(bannedEntities);
 }
 
 int CMapGenerator::nextUsableMonolithIndex(int & index, const std::vector<MapObjectID> & objectIds)

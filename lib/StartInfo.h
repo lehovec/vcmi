@@ -14,6 +14,7 @@
 #include "GameConstants.h"
 #include "TurnTimerInfo.h"
 #include "ExtraOptionsInfo.h"
+#include "MapBansInfo.h"
 #include "campaign/CampaignConstants.h"
 #include "mapping/MapDifficulty.h"
 #include "serializer/GameConnectionID.h"
@@ -147,6 +148,8 @@ struct DLL_LINKAGE StartInfo : public Serializeable
 	SimturnsInfo simturnsInfo;
 	TurnTimerInfo turnTimerInfo;
 	ExtraOptionsInfo extraOptionsInfo;
+	/// entities that the host banned in the lobby, in addition to the bans of game settings
+	MapBansInfo mapBans;
 	std::string mapname; // empty for random map, otherwise name of the map or savegame
 	bool createRandomMap() const { return mapGenOptions != nullptr; }
 	std::shared_ptr<CMapGenOptions> mapGenOptions;
@@ -183,6 +186,10 @@ struct DLL_LINKAGE StartInfo : public Serializeable
 			h & saveDirectory;
 		else if(!h.saving)
 			saveDirectory.clear();
+		if(h.hasFeature(Handler::Version::LOBBY_MAP_BANS))
+			h & mapBans;
+		else if(!h.saving)
+			mapBans = MapBansInfo();
 	}
 
 	StartInfo()

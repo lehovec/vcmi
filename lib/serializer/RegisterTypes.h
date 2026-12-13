@@ -332,4 +332,5 @@ void registerTypes(Serializer &s)
 	s.template registerType<LobbyQueryRejoin>(285);
 	s.template registerType<LobbyRejoinOffer>(286);
 	s.template registerType<LobbyKickPlayer>(287);
+	s.template registerType<LobbySetMapBans>(288);
 }

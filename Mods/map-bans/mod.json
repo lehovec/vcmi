@@ -1,6 +1,6 @@
 {
 	"name" : "Map bans",
-	"description" : "Bans artifacts, spells, secondary skills and heroes on every map, so that they never come from a random source: random artifacts and spells, treasures of random maps, shops, mage guilds, rewards and taverns. Artifacts or heroes that the author of a map placed on it stay. Edit the lists in mod.json of this mod. Only the mod of the server matters, a client may have other lists.",
+	"description" : "Bans artifacts, spells, secondary skills and heroes on every map, so that they never come from a random source: random artifacts and spells, treasures of random maps, shops, mage guilds, rewards and taverns. Artifacts or heroes that the author of a map placed on it stay. Edit the lists in mod.json of this mod, or ban them for one game in the extra options of the lobby. Only the mod of the server matters, a client may have other lists.",
 	"version" : "1.0",
 	"author" : "VCMI fork",
 	"contact" : "",

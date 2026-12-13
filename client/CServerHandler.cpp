@@ -660,6 +660,13 @@ void CServerHandler::setExtraOptionsInfo(const ExtraOptionsInfo & info) const
 	sendLobbyPack(lseo);
 }
 
+void CServerHandler::setMapBans(const MapBansInfo & bans) const
+{
+	LobbySetMapBans pack;
+	pack.mapBans = bans;
+	sendLobbyPack(pack);
+}
+
 void CServerHandler::sendMessage(const std::string & txt) const
 {
 	std::istringstream readed;
